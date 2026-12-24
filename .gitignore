@@ -1,0 +1,17 @@
+node_modules/
+.env
+.env.local
+.env.docker
+.expo/
+dist/
+*.db*
+*.log
+.mysql.json
+upgrade-*/
+community-media/
+
+# Local device preview QR codes
+/expo-4g.png
+/iphone-preview.png
+/iphone-preview.svg
+/iphone-team-4g.png

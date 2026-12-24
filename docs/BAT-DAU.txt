@@ -1,0 +1,47 @@
+SMART FITNESS SPLIT V5 • CỘNG ĐỒNG TẬP LUYỆN
+
+A. NÂNG CẤP V3 + ADMIN V4 (MYSQL ĐANG CHẠY)
+1. Dừng npm start (Ctrl+C). Giữ nguyên thư mục V3. Trong MySQL Workbench,
+   Server > Data Export > smart_fitness > Dump Structure and Data >
+   Export to Self-Contained File > Start Export. Giữ file SQL riêng.
+2. Giải nén SmartFitnessSplit-v5.zip vào THƯ MỤC MỚI.
+   Mở scripts/1-NHAP-DU-LIEU-CU.bat trong V5. Dán đường dẫn thư mục V3 chứa backend,
+   mobile và CHAY-APP.bat. Chờ thông báo đã sao chép cấu hình và sẽ dùng MySQL.
+   Ví dụ D:\Download\Ngon_Ngu_Kich_Ban\SmartFitnessSplit-v3
+   Script giữ cấu hình MySQL, Telegram, đổi JWT_SECRET và ADMIN_KEY.
+   Nếu BOT_TOKEN hoặc mật khẩu MySQL từng lộ, hãy đổi trước khi dùng.
+   Không chạy npm run start:local trước khi nhập cấu hình.
+3. Mở thư mục V5 trong VS Code. Terminal:
+   npm run setup
+   npm run start:local
+   Bắt buộc cài thư viện vì thêm expo-image-picker, expo-video, multer và ws.
+4. Laptop và điện thoại cùng Wi-Fi. Quét QR mới bằng Expo Go. Đăng nhập tài khoản cũ.
+   Tab Cộng đồng nằm cạnh Lịch tập.
+5. Backend tự tạo 8 bảng community_* trong smart_fitness. Không chạy npm run mysql.
+   Nếu thiếu REFERENCES, dùng Workbench dưới root chạy backend/sql/0-CAP-QUYEN-MYSQL.sql
+   rồi khởi động lại. Nếu lỗi quyền khác, kiểm tra quyền CREATE/SELECT/INSERT/UPDATE/DELETE.
+6. Trang admin http://localhost:3000/admin. Dùng ADMIN_KEY mới trong backend/.env.
+   Giao diện Admin V4 động được tích hợp, có thêm mục Cộng đồng.
+7. Chạy npm test ở Terminal khác. Kiểm tra tất cả bài kiểm thử đều đạt.
+   Không chạy đồng thời V3 và V5 dùng cùng database.
+
+B. DEMO CỘNG ĐỒNG VỚI HAI TÀI KHOẢN
+1. Dùng hai điện thoại cùng Wi-Fi hoặc đăng xuất rồi đổi tài khoản trên một máy.
+2. Tạo bài chữ, chọn ảnh JPEG/PNG/WebP hoặc video MP4/MOV ngắn (40 MB trở xuống).
+3. Tài khoản khác mở Cộng đồng, bấm thích, bình luận, trả lời bình luận, theo dõi.
+   Khi WebSocket kết nối, sự kiện từ server làm mới bảng tin; cũng có nút tải lại.
+4. Báo cáo bài từ menu ... trên bài người khác. Admin > Cộng đồng > Ẩn bài.
+   Kiểm tra bài mất khỏi bảng tin, rồi Khôi phục.
+5. Đóng server, khởi động lại. Bài vẫn có trong database và tệp media còn trên đĩa.
+   Tất cả nội dung đăng sẽ được chia sẻ với thành viên đã đăng nhập.
+
+C. CÀI MỚI
+Cài Node.js 24 và Expo Go tương thích SDK 58. Giải nén, mở CHAY-LOCAL.bat (chế độ local). Chế độ mặc định chạy MySQL và API trong Docker, Expo trong terminal. Xem DOCKER.md.
+Mặc định dùng SQLite. Nếu muốn dùng MySQL, chuyển trước khi đăng bài cộng đồng.
+Với MySQL V3 đã dùng, làm mục A.
+
+D. BẢO VỆ DỮ LIỆU
+Giữ .env, .mysql.json, SQL backup và backend/community-media riêng tư.
+Khi sao lưu V5, dừng Node rồi sao lưu database VÀ thư mục media. Không xóa media
+khi còn bài viết. Đừng dùng V3 để ghi dữ liệu sau khi đã chuyển V5.
+Để deploy, đọc DEPLOY.md. Chưa tự đưa hệ thống lên Internet.

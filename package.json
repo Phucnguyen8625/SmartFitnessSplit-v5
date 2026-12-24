@@ -1,0 +1,24 @@
+{
+  "name": "smart-fitness",
+  "private": true,
+  "scripts": {
+    "start": "npm run docker:up && npm run mobile",
+    "mobile": "node mobile/start.js",
+    "expo:whoami": "node mobile/node_modules/expo/bin/cli whoami",
+    "expo:login": "node mobile/node_modules/expo/bin/cli login",
+    "start:local": "node scripts/start-local.js",
+    "docker:init": "node scripts/start-docker.js init",
+    "docker:up": "node scripts/start-docker.js up",
+    "docker:down": "node scripts/start-docker.js down",
+    "docker:logs": "node scripts/start-docker.js logs",
+    "docker:status": "node scripts/start-docker.js ps",
+    "setup:mobile": "npm --prefix mobile ci",
+    "setup": "npm --prefix backend ci && npm --prefix mobile ci",
+    "test": "npm --prefix backend test",
+    "demo": "node backend/scripts/demo.js",
+    "mysql": "node backend/scripts/migrate.js"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  }
+}

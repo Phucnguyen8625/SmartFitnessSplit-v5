@@ -1,0 +1,5 @@
+{$API_DOMAIN} {
+	@admin path_regexp admin (?i)^/admin
+	respond @admin 404
+	reverse_proxy api:3000
+}

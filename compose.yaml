@@ -1,0 +1,67 @@
+name: smartfitness-v5
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    command: ["--require-secure-transport=ON", "--auto-generate-certs=ON"]
+    environment:
+      MYSQL_DATABASE: smart_fitness
+      MYSQL_USER: fitness
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run npm run docker:init first}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run npm run docker:init first}
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - mysql_tls:/mysql-tls
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test -s /var/lib/mysql/ca.pem &&
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1
+          --ssl-mode=VERIFY_CA --ssl-ca=/var/lib/mysql/ca.pem
+          -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -e 'SELECT 1' >/dev/null &&
+          cp /var/lib/mysql/ca.pem /mysql-tls/ca.pem.tmp &&
+          chmod 644 /mysql-tls/ca.pem.tmp &&
+          mv /mysql-tls/ca.pem.tmp /mysql-tls/ca.pem
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 30s
+
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      MYSQL_URL: mysql://fitness:${MYSQL_PASSWORD:?Run npm run docker:init first}@db:3306/smart_fitness
+      MYSQL_SSL_CA_FILE: /mysql-tls/ca.pem
+      JWT_SECRET: ${JWT_SECRET:?Run npm run docker:init first}
+      ADMIN_KEY: ${ADMIN_KEY:?Run npm run docker:init first}
+      COMMUNITY_MEDIA_DIR: /app/community-media
+      COMMUNITY_MAX_BYTES: ${COMMUNITY_MAX_BYTES:-5368709120}
+      WEATHER_KEY: ${WEATHER_KEY:-}
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      WEATHER_DEMO: ${WEATHER_DEMO:-}
+    ports:
+      - "3000:3000"
+    volumes:
+      - community_media:/app/community-media
+      - mysql_tls:/mysql-tls:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+volumes:
+  mysql_data:
+  mysql_tls:
+  community_media:

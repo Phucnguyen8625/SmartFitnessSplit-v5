@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "Smart Fitness Split",
+    "slug": "smart-fitness-split",
+    "owner": "fu8625s-team",
+    "version": "5.0.0",
+    "runtimeVersion": "exposdk:58.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "vn.smartfitness.split",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Kết nối với máy tính chạy API lịch tập."
+      }
+    },
+    "android": {
+      "package": "vn.smartfitness.split"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-notifications"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ae9a6dd3-ab9e-4314-ae2b-36aef8e3796a"
+      }
+    },
+    "updates": {
+      "url": "https://u.expo.dev/ae9a6dd3-ab9e-4314-ae2b-36aef8e3796a"
+    }
+  }
+}
