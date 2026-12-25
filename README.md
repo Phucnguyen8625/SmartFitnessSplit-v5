@@ -1,6 +1,6 @@
 # Smart Fitness Split V5
 
-Đồ án môn Ngôn ngữ kịch bản. Ứng dụng tạo lịch tập theo số buổi và dụng cụ, ghi nhật ký, theo dõi tiến độ và tự dời lịch khi bỏ lỡ buổi tập. Thành viên có thể đăng bài, nhắn tin và nhận thông báo. Trang quản trị dùng để quản lý tài khoản, kiểm duyệt bài viết, chỉnh kho bài tập và mô phỏng các quy tắc tự động.
+Báo cáo chuyên đề môn Ngôn ngữ kịch bản. Ứng dụng tạo lịch tập theo số buổi và dụng cụ, ghi nhật ký, theo dõi tiến độ và tự dời lịch khi bỏ lỡ buổi tập. Thành viên có thể đăng bài, nhắn tin và nhận thông báo. Trang quản trị dùng để quản lý tài khoản, kiểm duyệt bài viết, chỉnh kho bài tập và mô phỏng các quy tắc tự động.
 
 ## Chạy thử trên Windows
 
