@@ -54,10 +54,12 @@ async function toggleNotice(run, recipient, actor, kind, enabled, postId = null)
 }
 
 function registerInbox(app, root, { db, active, check, clean, member, read, write, live, validId }) {
+  const push = require("./push")({ db, active, check, read, write });
   const throttle = rateLimit({
     windowMs: 60000, limit: 60, keyGenerator: (q) => q.user.id,
     message: { error: "Bạn gửi quá nhanh. Hãy đợi một chút rồi thử lại." },
   });
+  app.post(root + "/push", throttle, push.register);
   function peer(q) {
     active(q);
     const user = db.users.get(q.params.id);
@@ -140,6 +142,7 @@ function registerInbox(app, root, { db, active, check, clean, member, read, writ
       return { id, createdAt, body, mine: true, read: false };
     });
     live.notify(q.params.id, "message");
+    push.send(q.params.id).catch(() => console.warn("Không gửi được thông báo tin nhắn"));
     live.notify(q.user.id, "inbox");
     r.status(201).json(item);
   });

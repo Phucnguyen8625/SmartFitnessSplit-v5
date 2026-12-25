@@ -64,8 +64,7 @@ function serveQr(req, res, port = 8081, address = laptopAddress()) {
     </main></html>`);
 }
 
-// Keep the QR link and the Metro process on the same port, including during
-// the transition from an older container still occupying 8081.
+// Keep the QR link and Metro on the same port when 8081 is occupied.
 function available(port) {
   return new Promise((resolve, reject) => {
     const server = tcpServer();

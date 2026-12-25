@@ -139,6 +139,9 @@ test("API thật: JWT, hồ sơ, bơi, RPE, chặn ghi trùng, khóa tài khoả
     assert.equal(res.status, status, JSON.stringify(v).slice(0, 160));
     return v;
   }
+  const adminPage = await fetch("http://127.0.0.1:" + server.address().port + "/admin");
+  assert.equal(adminPage.status, 200);
+  assert.match(await adminPage.text(), /<html/i);
   await call("/api/me", null, 401);
   let ch = await call("/api/challenge");
   const p = {
@@ -192,10 +195,13 @@ test("API thật: JWT, hồ sơ, bơi, RPE, chặn ghi trùng, khóa tài khoả
   const other = await build();
   assert.equal(other.db.users.get(u.id).logs.length, 1);
   await call("/admin/api", null, 403);
-  const tmp = token;
+  const memberToken = token;
   token = "test-only";
   const beforeRetired = structuredClone(db.users.get(u.id));
-  for (const action of ["profile", "swim", "rain", "calendar", "review", "hideHistory"])
+  await call("/admin/api/" + u.id + "/account", {
+    username: "newtester", name: "New name", email: "new@example.com",
+  }, 404);
+  for (const action of ["delete", "profile", "swim", "rain", "calendar", "review", "hideHistory"])
     await call("/admin/api/" + u.id + "/" + action, {}, 404);
   assert.deepEqual(db.users.get(u.id), beforeRetired);
   await db.update(u.id, current => {
@@ -203,43 +209,38 @@ test("API thật: JWT, hồ sơ, bơi, RPE, chặn ghi trùng, khóa tài khoả
   });
   const admin = await call("/admin/api");
   assert.deepEqual(Object.keys(admin.users.find(a => a.id === u.id)).sort(),
-    ["blocked", "email", "id", "name", "username"]);
+    ["blocked", "blockedUntil", "email", "id", "name", "username"]);
   assert.deepEqual(admin.telegram, [{ at: "2026-12-18T09:00", tries: 1, ok: true }]);
   const exportResponse = await fetch("http://127.0.0.1:" + server.address().port + "/admin/api/export", {
     headers: { Authorization: "Bearer " + token }
   });
   assert.equal(exportResponse.status, 404);
-  const accountPath = "/admin/api/" + u.id + "/account";
-  const beforeAccount = structuredClone(db.users.get(u.id));
-  await call(accountPath, { username: "bad username", name: "A", email: "a@b.vn" }, 400);
-  await call(accountPath, { username: "tester", name: "A", email: "invalid" }, 400);
-  const secondChallenge = await call("/api/challenge");
-  const second = await call("/api/register", {
-    ...p, username: "second", email: "other@example.com",
-    proof: secondChallenge.proof,
-    answer: secondChallenge.question.split(" + ").map(Number).reduce((a, b) => a + b),
-  });
-  await call(accountPath, { username: "second", name: "A", email: "a@b.vn" }, 409);
-  await call(accountPath, { username: "tester", name: "A", email: second.email }, 409);
-  token = tmp;
-  await call(accountPath, { username: "newtester", name: "New name", email: "new@example.com" }, 403);
-  token = "test-only";
-  await call(accountPath, { username: "NewTester", name: "New name", email: "NEW@example.com",
-    days: 1, weight: 100, gear: [] });
-  const edited = db.users.get(u.id);
-  assert.equal(edited.username, "newtester");
-  assert.equal(edited.email, "new@example.com");
-  assert.equal(edited.name, "New name");
-  assert.equal(edited.version, beforeAccount.version + 1);
-  for (const property of ["plan", "logs", "metrics", "gear", "days", "weight", "password", "salt"])
-    assert.deepEqual(edited[property], beforeAccount[property]);
-  token = tmp;
-  await call("/api/me", null, 401);
-  token = (await call("/api/login", { username: "newtester", password: "sampleChanged9" })).token;
-  const nextToken = token;
-  token = "test-only";
   await call("/admin/api", c, 200, "PUT");
-  await call("/admin/api/" + u.id + "/block", {});
-  token = nextToken;
-  await call("/api/me", null, 401);
+  const blockPath = "/admin/api/" + u.id + "/block";
+  for (const reason of [undefined, "   ", "x".repeat(301), 123])
+    await call(blockPath, { blocked: true, reason }, 400);
+  const reason = "Gửi quảng cáo nhiều lần trong nhóm tập.";
+  for (const durationMinutes of [0, -1, 2.5, "60", 525601])
+    await call(blockPath, { blocked: true, reason, durationMinutes }, 400);
+  await call(blockPath, { blocked: true, reason: "  " + reason + "  " });
+  await call(blockPath, { blocked: true, reason: "Khác" }, 409);
+  token = memberToken;
+  const blocked = { code: "ACCOUNT_BLOCKED", error: "Tài khoản đã bị khóa", reason, blockedUntil: null };
+  assert.deepEqual(await call("/api/me", null, 401), blocked);
+  const credentials = { username: p.username, password: "sampleChanged9" };
+  assert.deepEqual(await call("/api/login", credentials, 403), blocked);
+  const wrong = await call("/api/login", { ...credentials, password: "incorrect" }, 400);
+  assert.equal(wrong.code, undefined);
+  assert.equal(wrong.reason, undefined);
+  token = "test-only";
+  await call(blockPath, { blocked: false });
+  assert.equal(db.users.get(u.id).blockReason, undefined);
+  token = memberToken;
+  assert.equal((await call("/api/me", null, 401)).code, undefined);
+  token = (await call("/api/login", credentials)).token;
+  assert.equal((await call("/api/me")).id, u.id);
+  token = "test-only";
+  await call(blockPath, { blocked: true, reason: "Lý do mới" });
+  token = memberToken;
+  assert.equal((await call("/api/me", null, 401)).reason, undefined);
 });

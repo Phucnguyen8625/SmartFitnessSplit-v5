@@ -1,3 +1,8 @@
+CREATE TABLE IF NOT EXISTS community_push_devices (
+ token VARCHAR(255) PRIMARY KEY, user_id VARCHAR(64) NOT NULL,
+ session_version INTEGER NOT NULL, updated_at VARCHAR(24) NOT NULL,
+ FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS community_posts (
  id VARCHAR(36) PRIMARY KEY, user_id VARCHAR(64) NOT NULL,
  body VARCHAR(1800) NOT NULL, media_type VARCHAR(32), media_bytes INTEGER NOT NULL DEFAULT 0,
@@ -30,6 +35,16 @@ CREATE TABLE IF NOT EXISTS community_reports (
  post_id VARCHAR(36), reporter_id VARCHAR(64), reason VARCHAR(240) NOT NULL, created_at VARCHAR(24) NOT NULL,
  PRIMARY KEY(post_id,reporter_id), FOREIGN KEY(post_id) REFERENCES community_posts(id) ON DELETE CASCADE,
  FOREIGN KEY(reporter_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS community_member_reports (
+ target_id VARCHAR(64) NOT NULL, reporter_id VARCHAR(64) NOT NULL,
+ post_id VARCHAR(36), reason VARCHAR(240) NOT NULL,
+ created_at VARCHAR(24) NOT NULL, reviewed_at VARCHAR(24),
+ PRIMARY KEY(target_id,reporter_id),
+ FOREIGN KEY(target_id) REFERENCES users(id) ON DELETE CASCADE,
+ FOREIGN KEY(reporter_id) REFERENCES users(id) ON DELETE CASCADE,
+ FOREIGN KEY(post_id) REFERENCES community_posts(id) ON DELETE SET NULL,
+ CHECK (target_id <> reporter_id)
 );
 CREATE TABLE IF NOT EXISTS community_messages (
  id VARCHAR(36) PRIMARY KEY, sender_id VARCHAR(64) NOT NULL, recipient_id VARCHAR(64) NOT NULL,

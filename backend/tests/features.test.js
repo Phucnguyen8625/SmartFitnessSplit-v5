@@ -2,7 +2,7 @@ const test = require("node:test"),
   assert = require("node:assert/strict");
 const { simulate, workbook } = require("../src/fitness/features");
 const { defaults } = require("../src/fitness/engine");
-test("V3 · Chạy độc lập bốn kịch bản và giữ nguyên cấu hình", async () => {
+test("Chạy độc lập bốn kịch bản và giữ nguyên cấu hình", async () => {
   const original = structuredClone(defaults);
   for (const kind of ["rain", "shift"]) {
     const r = await simulate(kind, defaults);
@@ -12,7 +12,7 @@ test("V3 · Chạy độc lập bốn kịch bản và giữ nguyên cấu hình
   assert.equal((await simulate("remind", defaults)).out.length, 1);
   assert.deepEqual(defaults, original);
 });
-test("V3 · Đọc lại Excel 6 trang và loại khóa riêng", async () => {
+test("Đọc lại Excel 6 trang và loại khóa riêng", async () => {
   const wb = new (require("exceljs").Workbook)();
   await wb.xlsx.load(
     await workbook([
@@ -39,7 +39,7 @@ test("V3 · Đọc lại Excel 6 trang và loại khóa riêng", async () => {
   for (const sheet of wb.worksheets)
     assert(!JSON.stringify(sheet.getSheetValues()).includes("private_value"));
 });
-test("V3 · Chuyển V2, giữ liên kết và kiểm tra rollback, mở lại", async (t) => {
+test("Chuyển dữ liệu từ V2, giữ liên kết và kiểm tra rollback, mở lại", async (t) => {
   const fs = require("node:fs"),
     path = require("node:path");
   const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "split-"));

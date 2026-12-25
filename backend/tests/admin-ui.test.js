@@ -54,14 +54,14 @@ test("Admin JS và ảnh mặc định cùng danh sách bài tập mobile", () =
   assert.equal(area.children[0].className, "photo-empty");
 });
 
-test("Mục thành viên chỉ hiện tài khoản và lọc trạng thái", () => {
+test("Mục thành viên cho phép tìm, lọc và chỉ có nút khóa hoặc mở khóa", () => {
   const nodes = Object.fromEntries(["members", "findUser", "accountFilter"].map(k => [k, new Element("div")]));
   const users = [
     { id: "one", name: "Nguyễn An", email: "a@example.com", username: "an", blocked: false },
     { id: "two", name: "Bình", email: "b@example.com", username: "binh", blocked: true },
   ];
-  const actCalls = [];
-  const view = new Function("$", "el", "users", "gridTable", "cells", "pageOf", "button", "act",
+  const toggled = [];
+  const view = new Function("$", "el", "users", "gridTable", "cells", "pageOf", "button", "toggleBlock",
     "let userPage=0; " + section("const norm = ", "function renderPhotos(") +
     section("function showUsers()", "function gridTable(") +
     "\nreturn { showUsers };")(
@@ -70,14 +70,16 @@ test("Mục thành viên chỉ hiện tài khoản và lọc trạng thái", () 
     (t, values) => { const tr = el(t, "tr"); values.forEach(v => el(tr, "td", v)); return tr; },
     rows => rows,
     (p, title, fn) => { const b = el(p, "button", title); b.click = fn; },
-    (...args) => actCalls.push(args)
+    user => toggled.push(user)
   );
   const rows = () => nodes.members.children[0].children.slice(1);
   view.showUsers();
   assert.equal(rows().length, 2);
-  assert.deepEqual(rows()[0].lastChild.lastChild.children.map(b => b.textContent), ["Chỉnh sửa", "Khóa", "Xóa"]);
-  rows()[0].lastChild.lastChild.children[1].click();
-  assert.equal(actCalls[0][1], "block");
+  const actions = rows().map(row => row.lastChild.children);
+  assert.deepEqual(actions.map(buttons => buttons.map(b => b.textContent)), [["Khóa"], ["Mở khóa"]]);
+  actions[0][0].click();
+  actions[1][0].click();
+  assert.deepEqual(toggled, users);
   nodes.accountFilter.value = "blocked";
   view.showUsers();
   assert.equal(rows().length, 1);
@@ -86,6 +88,77 @@ test("Mục thành viên chỉ hiện tài khoản và lọc trạng thái", () 
   nodes.findUser.value = "nguyen an";
   view.showUsers();
   assert.equal(rows()[0].children[0].textContent, "an");
+});
+
+test("Hộp thoại khóa yêu cầu lý do, cho hủy và không dùng lại lý do khi mở khóa", async () => {
+  const nodes = Object.fromEntries(["blockDialog", "blockTitle", "blockReason", "blockCount", "confirmBlock",
+    "blockDuration", "durationValue", "durationUnit", "customDuration", "durationHint"]
+    .map(k => [k, new Element("div")]));
+  const { blockDialog: dialog, blockReason: input, confirmBlock } = nodes;
+  dialog.showModal = () => {};
+  input.maxLength = 300;
+  const calls = [], messages = [];
+  const toggle = new Function("$", "api", "toast", "load", "question",
+    section("function askBlockReason(", "async function load(") + "\nreturn toggleBlock;")(
+      id => nodes[id], (...args) => calls.push(args), message => messages.push(message),
+      () => {}, () => true);
+  const member = { id: "one", username: "an", blocked: false };
+  const cancel = toggle(member);
+  input.value = "   ";
+  input.oninput();
+  assert.equal(confirmBlock.disabled, true);
+  dialog.onclose();
+  await cancel;
+  assert.equal(calls.length, 0);
+  const lock = toggle(member);
+  assert.equal(input.value, "");
+  assert.equal(nodes.blockDuration.value, "1440");
+  input.value = "  Spam tin nhắn  ";
+  input.oninput();
+  assert.equal(confirmBlock.disabled, false);
+  nodes.blockDuration.value = "custom";
+  nodes.durationValue.value = "0";
+  nodes.blockDuration.onchange();
+  assert.equal(confirmBlock.disabled, true);
+  nodes.durationValue.value = "2";
+  nodes.durationUnit.value = "60";
+  nodes.durationValue.oninput();
+  assert.equal(confirmBlock.disabled, false);
+  dialog.returnValue = "block";
+  dialog.onclose();
+  await lock;
+  await toggle({ ...member, blocked: true });
+  assert.deepEqual(messages, ["Đã khóa tài khoản", "Đã mở khóa tài khoản"]);
+  assert.deepEqual(calls, [
+    ["/one/block", "POST", { blocked: true, reason: "Spam tin nhắn", durationMinutes: 120 }],
+    ["/one/block", "POST", { blocked: false }],
+  ]);
+});
+
+test("Kiểm duyệt hiển thị bài liên quan và chỉ chuyển tài khoản bị báo cáo sang hộp thoại khóa", async () => {
+  const nodes = { memberReports: new Element("div"), reportPager: new Element("div") };
+  const target = { id: "two", name: "Bình", username: "binh" };
+  const latest = "2026-12-18T09:00:00.000Z";
+  const report = { target, latest, items: [
+    { reason: "Quảng cáo", createdAt: latest, post: { id: "post", body: "Nội dung đính kèm" } },
+  ] };
+  const calls = [];
+  const render = new Function("$", "api", "el", "button", "toggleBlock", "question", "loadCommunity",
+    "let moderationSeq=1, reportPage=0; " + section("function mediaPreview(", "async function loadCommunity(") +
+    "\nreturn loadMemberReports;")(
+      key => nodes[key],
+      async (url, method, body) => method ? calls.push([url, method, body]) : { reports: [report] },
+      el, (p, title, fn) => { el(p, "button", title).click = fn; },
+      member => calls.push(member), () => true, () => {});
+  await render(1);
+  const card = nodes.memberReports.lastChild;
+  assert.equal(card.children[1].querySelector("p").textContent, "Quảng cáo");
+  assert.equal(card.children[1].querySelector("details").lastChild.textContent, "Nội dung đính kèm");
+  assert.deepEqual(calls, []);
+  card.lastChild.lastChild.click();
+  assert.equal(calls[0], target);
+  await card.lastChild.children[0].click();
+  assert.deepEqual(calls[1], ["/community/reports/two/dismiss", "POST", { latest }]);
 });
 
 test("Admin chỉ quản lý hệ thống, không có tab theo dõi hoặc chỉnh lịch cá nhân", () => {

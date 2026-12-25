@@ -10,17 +10,23 @@ module.exports = function liveCommunity(db, key) {
         return { id: u.id, version: u.version, expires: x.exp * 1000 };
     } catch {}
   }
-  function stillValid(ws) {
+  function ensureActive(ws) {
     const u = db.users.get(ws.viewer?.id);
-    return u && !u.blocked && u.version === ws.viewer.version && Date.now() < ws.viewer.expires;
+    if (u?.blocked && ws.viewer.version === u.version - 1 && Date.now() < ws.viewer.expires) {
+      // A close frame cannot carry a full Vietnamese reason. Send it privately first.
+      ws.send(JSON.stringify({ type: "accountBlocked", reason: u.blockReason || "", blockedUntil: u.blockedUntil || null }));
+      ws.close(4003, "ACCOUNT_BLOCKED");
+    } else if (!u || u.blocked || u.version !== ws.viewer.version || Date.now() >= ws.viewer.expires)
+      ws.close(1008, "Session expired");
+    else return true;
+    return false;
   }
   // Private events only invalidate the recipient's cache. Fetch data via the authenticated API.
   function notify(userId, type = "inbox") {
     if (!wss) return;
     for (const ws of wss.clients) {
       if (ws.viewer?.id !== userId || ws.readyState !== WebSocket.OPEN) continue;
-      if (!stillValid(ws)) ws.close(1008, "Session expired");
-      else if (ws.bufferedAmount < 16384) ws.send(JSON.stringify({ type }));
+      if (ensureActive(ws) && ws.bufferedAmount < 16384) ws.send(JSON.stringify({ type }));
     }
   }
   function broadcast() {
@@ -28,10 +34,8 @@ module.exports = function liveCommunity(db, key) {
     pending = setTimeout(() => {
       pending = null;
       for (const ws of wss.clients)
-        if (ws.viewer && ws.readyState === WebSocket.OPEN) {
-          if (!stillValid(ws)) ws.close(1008, "Session expired");
-          else if (ws.bufferedAmount < 16384) ws.send('{"type":"changed"}');
-        }
+        if (ws.viewer && ws.readyState === WebSocket.OPEN && ensureActive(ws) && ws.bufferedAmount < 16384)
+          ws.send('{"type":"changed"}');
     }, 180).unref();
   }
   function attach(server) {
@@ -76,10 +80,7 @@ module.exports = function liveCommunity(db, key) {
           ws.terminate();
           continue;
         }
-        if (ws.viewer && !stillValid(ws)) {
-          ws.close(1008, "Session expired");
-          continue;
-        }
+        if (ws.readyState !== WebSocket.OPEN || (ws.viewer && !ensureActive(ws))) continue;
         ws.alive = false;
         ws.ping();
       }

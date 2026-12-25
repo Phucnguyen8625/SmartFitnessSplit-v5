@@ -30,11 +30,10 @@ function init() {
   console.log("Created .env.docker with unique local credentials.");
 }
 
-function docker(args, capture = false) {
-  const result = spawnSync("docker", args, {
+function compose(args) {
+  const result = spawnSync("docker", ["compose", "--env-file", envFile, ...args], {
     cwd: root,
-    stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
-    encoding: "utf8",
+    stdio: "inherit",
     windowsHide: true,
     env: { ...process.env, ...parseEnv(fs.readFileSync(envFile, "utf8")) },
   });
@@ -43,26 +42,6 @@ function docker(args, capture = false) {
     process.exit(127);
   }
   if (result.status !== 0) process.exit(result.status || 1);
-  return result.stdout;
-}
-
-function compose(args) {
-  docker(["compose", "--env-file", envFile, ...args]);
-}
-
-// Only retire the original Expo service. Never prune volumes or unrelated services.
-function retireOldMobile() {
-  const ids = docker([
-    "container", "ls", "--all", "--quiet",
-    "--filter", "label=com.docker.compose.project=smartfitness-v5",
-    "--filter", "label=com.docker.compose.service=mobile",
-    "--filter", "name=^/smartfitness-v5-mobile-1$",
-  ], true).trim();
-  if (!ids) return;
-  if (!/^[0-9a-f]{12,64}$/.test(ids)) throw Error("Không xác định được container Expo cũ.");
-  console.log("Gỡ container Expo cũ để chuyển sang chạy trên Windows.");
-  docker(["container", "stop", ids]);
-  docker(["container", "rm", ids]);
 }
 
 if (!["start", "init", "up", "down", "logs", "ps"].includes(action)) {
@@ -81,6 +60,5 @@ if (action === "init") {
   compose(["ps"]);
 } else {
   compose(["up", "-d", "--build", "--wait", "--wait-timeout", "300", "db", "api"]);
-  retireOldMobile();
   console.log("API: http://localhost:3000/health | Admin: http://localhost:3000/admin");
 }

@@ -21,7 +21,7 @@ export function useInbox(token, onExpired) {
     } catch (error) {
       if (error.status === 401 && current.current === token && token) {
         current.current = "";
-        expired.current();
+        expired.current(token, error);
       }
       throw error;
     }
@@ -60,9 +60,15 @@ export function useInbox(token, onExpired) {
           if (!disposed && socket === ws) ws.send(JSON.stringify({ token }));
         };
         ws.onmessage = (e) => {
-          if (disposed || socket !== ws) return;
-          let type;
-          try { type = JSON.parse(e.data).type; } catch { return; }
+          if (disposed || socket !== ws || current.current !== token) return;
+          let message;
+          try { message = JSON.parse(e.data); } catch { return; }
+          const type = message?.type;
+          if (type === "accountBlocked") {
+            current.current = "";
+            expired.current(token, { code: "ACCOUNT_BLOCKED", reason: message.reason, blockedUntil: message.blockedUntil });
+            return;
+          }
           if (type === "ready") setOnline(true);
           if (type === "changed") setFeedSignal((v) => v + 1);
           if (["message", "inbox", "ready"].includes(type)) privateEvent = true;
@@ -75,9 +81,16 @@ export function useInbox(token, onExpired) {
           }
         };
         ws.onerror = () => {};
-        ws.onclose = () => {
-          if (disposed || socket !== ws) return;
+        ws.onclose = (event) => {
+          if (disposed || socket !== ws || current.current !== token) return;
           setOnline(false);
+          if (event.code === 4003) {
+            current.current = "";
+            expired.current(token, { code: "ACCOUNT_BLOCKED" });
+            return;
+          }
+          // A rejected handshake can mean the account was locked while offline.
+          if (event.code === 1008) update(false);
           retry = setTimeout(connect, 6000);
         };
       } catch { retry = setTimeout(connect, 6000); }

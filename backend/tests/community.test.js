@@ -4,7 +4,8 @@ const test = require("node:test"),
   os = require("node:os"),
   path = require("node:path");
 test("Cộng đồng: hai tài khoản, ảnh/video, lọc, thích, bình luận, theo dõi, báo cáo, quyền và lưu bền", async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "community-"));
+  // A dot-prefixed parent directory must not hide authorized media files.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), ".community-"));
   process.env.DB_FILE = path.join(dir, "data.db");
   process.env.COMMUNITY_MEDIA_DIR = path.join(dir, "media");
   process.env.ADMIN_KEY = "community-test";
@@ -166,6 +167,11 @@ test("Cộng đồng: hai tài khoản, ảnh/video, lọc, thích, bình luận
     reason: "Kiểm tra báo cáo",
   });
   const mod = await fetcher("/admin/api/community/posts", admin);
+  const playback = await fetch(root + "/admin/api/community/media/" + video.id, {
+    headers: { Authorization: "Bearer " + admin },
+  });
+  assert.equal(playback.status, 200);
+  assert.deepEqual(Buffer.from(await playback.arrayBuffer()), clip);
   assert.equal(mod.posts[0].id, video.id);
   assert.equal(mod.posts[0].reports, 1);
   await fetcher("/admin/api/community/posts", a.token, undefined, 403);
@@ -187,12 +193,12 @@ test("Cộng đồng: hai tài khoản, ảnh/video, lọc, thích, bình luận
   await require("node:events").once(server, "listening");
   root = "http://127.0.0.1:" + server.address().port;
   assert.equal((await fetcher(p + "/feed", a.token)).posts.length, 3);
-  await fetcher("/admin/api/" + a.id + "/delete", admin, {});
-  assert.equal((await fetcher(p + "/feed", b.token)).posts.length, 1);
+  await fetcher("/admin/api/" + a.id + "/delete", admin, {}, 404);
+  assert.equal((await fetcher(p + "/feed", b.token)).posts.length, 3);
   assert.equal(
     (await fs.readdir(path.join(dir, "media"))).filter((x) =>
       x.endsWith(".bin"),
     ).length,
-    1,
+    2,
   );
 });

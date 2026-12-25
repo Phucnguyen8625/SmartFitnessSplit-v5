@@ -1,8 +1,12 @@
 import { Community } from "./screens/Community";
 import { Inbox, InboxButtons, InboxHeadline } from "./screens/Inbox";
 import { useInbox } from "./services/useInbox";
+import { useMessagePush, demoMessage, inExpoGo } from "./services/useMessagePush";
+import { cancelScheduledNotificationAsync } from "expo-notifications";
 import { Password } from "./screens/Insights";
 import { Palette, usePalette } from "./components/ui";
+import { Avatar, AvatarSession } from "./components/Social";
+import * as ImagePicker from "expo-image-picker";
 import React, { useEffect, useRef, useState } from "react";
 import {
   View,
@@ -20,6 +24,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 import {
   CalendarDays,
+  Camera,
   Dumbbell,
   Timer as Clock,
   ChartColumn,
@@ -70,6 +75,24 @@ function Main({ switchTheme }) {
   const [communityRefresh, setCommunityRefresh] = useState(0);
   const [inboxView, setInboxView] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [blockNotice, setBlockNotice] = useState(null);
+  useEffect(() => {
+    if (!blockNotice?.blockedUntil) return;
+    let timeout;
+    function checkExpiry() {
+      const remaining = Date.parse(blockNotice.blockedUntil) - Date.now();
+      if (remaining <= 0) setBlockNotice(null);
+      else timeout = setTimeout(checkExpiry, Math.min(remaining, 2147483647));
+    }
+    checkExpiry();
+    const sub = AppState.addEventListener("change", state => {
+      if (state === "active") {
+        clearTimeout(timeout);
+        checkExpiry();
+      }
+    });
+    return () => { clearTimeout(timeout); sub.remove(); };
+  }, [blockNotice]);
 
   const [tab, setTab] = useState(0),
     [u, user] = useState(null),
@@ -86,14 +109,19 @@ function Main({ switchTheme }) {
     last = useRef(""),
     timer = useTimer();
   const inbox = useInbox(u ? token.current : "", logout);
+  const unregisterPush = useMessagePush(u ? token.current : "", setInboxView);
   function go(k) {
     setNotice(null);
     setTab(k);
     scroll.current?.scrollTo({ y: 0, animated: false });
   }
-  async function logout() {
+  async function logout(session = token.current, failure) {
+    if (!session || session !== token.current) return;
+    // Invalidate the session before any async cleanup or late API responses.
     token.current = "";
     last.current = "";
+    error("");
+    setBlockNotice(failure?.code === "ACCOUNT_BLOCKED" ? failure : null);
     setInboxView(null);
     user(null);
     draft(null);
@@ -101,10 +129,14 @@ function Main({ switchTheme }) {
     register(false);
     timer.reset(90);
     go(0);
+    const removal = unregisterPush();
+    if (inExpoGo) cancelScheduledNotificationAsync("message-demo").catch(() => {});
     await SecureStore.deleteItemAsync("fitnessToken");
     await reminders(null).catch(() => {});
+    await removal;
   }
   function sync(data, edit = true, completed = false) {
+    if (!token.current) return;
     const x = data.plan[0];
     if (
       !completed &&
@@ -141,12 +173,22 @@ function Main({ switchTheme }) {
   }
   async function run(fn, silent = false) {
     if (lock.current) return;
+    const session = token.current;
     lock.current = true;
     if (!silent) setBusy(true);
     error("");
     try {
       await fn();
     } catch (e) {
+      if (session && !token.current) return;
+      if (e.code === "ACCOUNT_BLOCKED") {
+        if (token.current) await logout(token.current, e);
+        else {
+          setBlockNotice(e);
+          go(0);
+        }
+        return;
+      }
       if (e.status === 401 && token.current) await logout();
       error(e.message);
       if (!silent) Alert.alert("Smart Fitness", e.message);
@@ -181,6 +223,7 @@ function Main({ switchTheme }) {
   }, [u, d]);
   const auth = () =>
     run(async () => {
+      setBlockNotice(null);
       let data;
       try {
         data = signup
@@ -198,6 +241,7 @@ function Main({ switchTheme }) {
   function mutate(path, body) {
     run(async () => {
       const data = await api(path, body, token.current);
+      if (!token.current) return;
       if (path === "workout-logs" || path === "skip") {
         draft(null);
         timer.reset(90);
@@ -207,9 +251,38 @@ function Main({ switchTheme }) {
       if (path === "profile") Alert.alert("Đã lưu hồ sơ");
     });
   }
+  function changeAvatar(remove = false) {
+    const session = token.current;
+    const save = () => run(async () => {
+      let image = null;
+      if (!remove) {
+        const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ["images"],
+          allowsEditing: true,
+          aspect: [1, 1],
+          quality: 0.8,
+          base64: true,
+          preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        });
+        if (result.canceled) return;
+        image = result.assets[0]?.base64;
+        if (!image) throw Error("Không thể đọc ảnh. Vui lòng chọn ảnh khác.");
+        if (image.length > 8 * 1024 * 1024) throw Error("Ảnh đại diện tối đa 6 MB. Vui lòng chọn ảnh nhỏ hơn.");
+      }
+      if (!session || token.current !== session) return;
+      const { avatarId } = await api("avatar", { image }, session);
+      if (token.current === session) user(current => current && { ...current, avatarId });
+    });
+    if (!remove) return save();
+    Alert.alert("Gỡ ảnh đại diện?", "Ảnh sẽ được thay bằng chữ cái đầu trong tên của bạn.", [
+      { text: "Hủy", style: "cancel" },
+      { text: "Gỡ ảnh", style: "destructive", onPress: save },
+    ]);
+  }
   function telegram(action) {
     run(async () => {
       const data = await api("telegram/" + action, {}, token.current);
+      if (!token.current) return;
       if (action === "link") {
         await Linking.openURL(data.url);
       }
@@ -223,8 +296,10 @@ function Main({ switchTheme }) {
     try {
       const result = await api("weather", null, lastToken);
       if (lastToken === token.current) setWeather(result.forecast ?? null);
-    } catch {
-      setWeather(null);
+    } catch (e) {
+      if (lastToken !== token.current) return;
+      if (e.status === 401) await logout(lastToken, e);
+      else setWeather(null);
     }
   }
   useEffect(() => {
@@ -237,6 +312,7 @@ function Main({ switchTheme }) {
   function password(body, done) {
     run(async () => {
       const next = await api("password", body, token.current);
+      if (!token.current) return;
       token.current = next.token;
       await SecureStore.setItemAsync("fitnessToken", next.token);
       done();
@@ -256,6 +332,7 @@ function Main({ switchTheme }) {
     go(5);
   }
   return (
+    <AvatarSession.Provider value={u ? token.current : ""}>
     <SafeAreaView style={{ flex: 1, backgroundColor: bg }}>
       <StatusBar barStyle={light ? "dark-content" : "light-content"} />
       {timer.running && <Awake />}
@@ -370,7 +447,20 @@ function Main({ switchTheme }) {
         >
           {!u && tab !== 1 ? (
             <>
-              {!signup && (
+              {blockNotice ? (
+                <View
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="assertive"
+                  style={{ padding: 18, gap: 8, borderRadius: 18, backgroundColor: light ? "#ffdadf" : "#532836" }}
+                >
+                  <T b size={18}>Tài khoản đã bị khóa</T>
+                  {!!blockNotice.reason && <T><T b>Lý do: </T>{blockNotice.reason}</T>}
+                  <T b>{blockNotice.blockedUntil
+                    ? "Tự động mở khóa lúc " + new Date(blockNotice.blockedUntil).toLocaleString("vi-VN")
+                    : "Khóa đến khi quản trị viên mở lại"}</T>
+                  <T size={13}>Vui lòng liên hệ quản trị viên để được hỗ trợ.</T>
+                </View>
+              ) : !signup && (
                 <View
                   style={{
                     backgroundColor: lime,
@@ -435,6 +525,7 @@ function Main({ switchTheme }) {
                   signup ? "Đã có tài khoản? Đăng nhập" : "Tạo tài khoản mới"
                 }
                 on={() => {
+                  setBlockNotice(null);
                   register(!signup);
                   go(0);
                   error("");
@@ -471,25 +562,35 @@ function Main({ switchTheme }) {
               {tab === 3 && <Stats u={u} />}
               {tab === 4 && (
                 <>
-                  <View style={card}>
-                    <View style={row}>
+                  <View style={{ ...card, ...row, gap: 18 }}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Đổi ảnh đại diện"
+                      disabled={busy}
+                      onPress={() => changeAvatar()}
+                    >
+                      <Avatar person={u} size={82} />
                       <View
-                        style={{
-                          width: 54,
-                          height: 54,
-                          borderRadius: 27,
-                          backgroundColor: lime,
-                          justifyContent: "center",
-                          alignItems: "center",
-                        }}
+                        style={{ position: "absolute", bottom: -2, right: -2, borderRadius: 18,
+                          padding: 6, backgroundColor: lime, borderWidth: 3, borderColor: panel }}
                       >
-                        <T b color={bg} size={22}>
-                          {u.name.trim().split(/\s+/).pop()[0].toUpperCase()}
-                        </T>
+                        <Camera size={16} color={bg} />
                       </View>
-                      <View style={{ flex: 1 }}>
-                        <H>{u.username}</H>
-                        <T color={muted}>{u.email}</T>
+                    </Pressable>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <H>{u.username}</H>
+                      <T color={muted} size={13}>{u.email}</T>
+                      <View style={{ ...row, gap: 16, flexWrap: "wrap" }}>
+                        <Pressable accessibilityRole="button" disabled={busy} onPress={() => changeAvatar()}
+                          style={{ paddingVertical: 10 }}>
+                          <T b size={14} color={lime}>{u.avatarId ? "Đổi ảnh" : "Thêm ảnh"}</T>
+                        </Pressable>
+                        {!!u.avatarId && (
+                          <Pressable accessibilityRole="button" disabled={busy} onPress={() => changeAvatar(true)}
+                            style={{ paddingVertical: 10 }}>
+                            <T size={14} color={muted}>Gỡ ảnh</T>
+                          </Pressable>
+                        )}
                       </View>
                     </View>
                   </View>
@@ -529,6 +630,13 @@ function Main({ switchTheme }) {
                     )}
                   </View>
                   <Password submit={password} />
+                  {inExpoGo && (
+                    <B title="Mô phỏng tin nhắn sau 15 giây" disabled={busy}
+                      on={() => run(async () => {
+                        await demoMessage();
+                        Alert.alert("Đã hẹn thông báo", "Khóa màn hình ngay để xem thông báo thử sau 15 giây.");
+                      })} />
+                  )}
                   <B title="Đăng xuất" disabled={busy} on={() => run(logout)} />
                   <T color={muted} size={12}>
                     {base}
@@ -600,6 +708,7 @@ function Main({ switchTheme }) {
         </View>
       )}
     </SafeAreaView>
+    </AvatarSession.Provider>
   );
 }
 export default function App() {

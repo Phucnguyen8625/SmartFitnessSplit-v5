@@ -15,10 +15,6 @@
     "setup:mobile": "npm --prefix mobile ci",
     "setup": "npm --prefix backend ci && npm --prefix mobile ci",
     "test": "npm --prefix backend test",
-    "demo": "node backend/scripts/demo.js",
-    "mysql": "node backend/scripts/migrate.js"
-  },
-  "devDependencies": {
-    "prettier": "^3.10.3"
+    "demo": "node backend/scripts/demo.js"
   }
 }

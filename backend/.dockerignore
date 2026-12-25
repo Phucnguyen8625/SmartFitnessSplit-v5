@@ -8,3 +8,9 @@ node_modules
 community-media
 upgrade-*
 .git
+tests
+scripts
+README.md
+*.sqlite*
+*.pem
+*.key

@@ -1177,6 +1177,24 @@
     #ask {
       max-width: min(420px, 92vw);
     }
+    #blockDialog { max-width: min(460px, 92vw); }
+    #blockDialog h2 { margin: 0 0 10px; overflow-wrap: anywhere; }
+    #blockDialog p { color: var(--muted); line-height: 1.5; }
+    #blockDialog label { display: block; margin: 18px 0 7px; font-weight: 600; }
+    #blockReason { width: 100%; resize: vertical; min-height: 100px; }
+    #blockCount { display: block; text-align: right; margin-top: 5px; color: var(--muted); }
+    #blockDuration { width: 100%; }
+    #customDuration { display: flex; margin-top: 8px; gap: 8px; }
+    #durationValue { min-width: 0; flex: 1; }
+    #durationHint, .block-expiry { display: block; margin-top: 6px; color: var(--muted); }
+    #confirmBlock:disabled { opacity: .55; cursor: not-allowed; }
+    #community h3 { margin: 24px 0 8px; }
+    #community .box { margin-top: 12px; overflow-wrap: anywhere; }
+    #community .box > button { margin: 8px 8px 0 0; }
+    .report-item { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+    .report-item small, .report-item summary { color: var(--muted); }
+    .report-item summary { cursor: pointer; }
+    .report-item p { white-space: pre-wrap; }
     .end {
       display: flex;
       justify-content: flex-end;
@@ -1260,13 +1278,9 @@
     .editor-photos { min-height: 100px; }
     #editor .editor-photos img { height: 230px; margin: 0; }
     .photo-empty { display: grid; place-items: center; padding: 20px; color: #c5cbd4; text-align: center; }
-    .account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .account-status { white-space: nowrap; font-weight: 600; }
     .account-status.active { color: var(--good, #78dba5); }
     .account-status.locked { color: var(--bad, #f68ca1); }
-    #accountEditor label { display: block; margin: 12px 0; }
-    #accountEditor { max-width: min(500px, 94vw); }
-    #accountEditor input { width: 100%; display: block; margin-top: 5px; }
 
     .art svg {
       width: 96%;
@@ -1768,12 +1782,15 @@
             <div>
               <h2>Kiểm duyệt cộng đồng</h2>
               <p>
-                Ẩn bài viết vi phạm hoặc khôi phục sau khi xem xét. Báo cáo được
-                ưu tiên hiển thị.
+                Xem xét báo cáo trước khi khóa tài khoản hoặc xử lý bài viết.
               </p>
             </div>
             <button onclick="loadCommunity()">Tải lại</button>
           </div>
+          <h3>Báo cáo tài khoản chờ xử lý</h3>
+          <div id="memberReports"></div>
+          <div class="pager" id="reportPager"></div>
+          <h3>Bài viết cộng đồng</h3>
           <div id="communityList"></div>
           <div class="pager">
             <button id="prevCommunity">Trước</button
@@ -1862,7 +1879,37 @@
     </main>
   </div>
   <dialog id="editor" aria-label="Chỉnh sửa bài tập"></dialog>
-  <dialog id="accountEditor" aria-label="Chỉnh sửa tài khoản"></dialog>
+  <dialog id="blockDialog" aria-labelledby="blockTitle">
+    <h2 id="blockTitle"></h2>
+    <p id="blockHint">Thành viên sẽ thấy lý do này khi bị đăng xuất và khi thử đăng nhập lại.</p>
+    <label for="blockReason">Lý do khóa tài khoản</label>
+    <textarea id="blockReason" rows="4" maxlength="300" required autofocus
+      aria-describedby="blockHint blockCount" placeholder="Nhập lý do để thành viên biết vì sao tài khoản bị khóa"></textarea>
+    <small id="blockCount"></small>
+    <label for="blockDuration">Thời hạn khóa</label>
+    <select id="blockDuration" aria-describedby="durationHint">
+      <option value="60">1 giờ</option>
+      <option value="1440" selected>24 giờ</option>
+      <option value="4320">3 ngày</option>
+      <option value="10080">7 ngày</option>
+      <option value="43200">30 ngày</option>
+      <option value="custom">Tùy chỉnh</option>
+      <option value="manual">Đến khi admin mở khóa</option>
+    </select>
+    <div id="customDuration" hidden>
+      <input type="number" id="durationValue" min="1" step="1" aria-label="Thời lượng khóa" />
+      <select id="durationUnit" aria-label="Đơn vị thời gian">
+        <option value="1">Phút</option>
+        <option value="60">Giờ</option>
+        <option value="1440">Ngày</option>
+      </select>
+    </div>
+    <small id="durationHint" aria-live="polite"></small>
+    <div class="end">
+      <button onclick="$('blockDialog').close()">Hủy</button>
+      <button class="primary" id="confirmBlock" disabled onclick="$('blockDialog').close('block')">Khóa tài khoản</button>
+    </div>
+  </dialog>
   <dialog id="ask" aria-label="Xác nhận">
     <h2>Xác nhận thao tác</h2>
     <p id="askText"></p>
@@ -2107,27 +2154,74 @@
         toast(e.message);
       }
     }
-    async function act(u, a, b) {
-      const messages = {
-        block: (u.blocked ? "Mở khóa " : "Khóa ") + u.username + "?",
-      };
-      if (
-        !(await question(
-          a === "delete"
-            ? "Xóa tài khoản " +
-                u.username +
-                " và toàn bộ dữ liệu? Không thể hoàn tác."
-            : messages[a] || "Áp dụng thay đổi cho " + u.username + "?",
-          a === "delete" ? "Xóa tài khoản" : "Xác nhận",
-        ))
-      )
-        return;
+    function askBlockReason(username) {
+      const dialog = $("blockDialog"), input = $("blockReason");
+      const duration = $("blockDuration"), value = $("durationValue"), unit = $("durationUnit");
+      $("blockTitle").textContent = "Khóa tài khoản " + username + "?";
+      input.value = "";
+      duration.value = "1440";
+      value.value = "1";
+      unit.value = "1";
+      function minutes() {
+        if (duration.value === "manual") return null;
+        return duration.value === "custom" ? Number(value.value) * Number(unit.value) : Number(duration.value);
+      }
+      function validate() {
+        const custom = duration.value === "custom", n = minutes();
+        $("customDuration").hidden = !custom;
+        const valid = !custom || (Number.isInteger(Number(value.value)) && n >= 1 && n <= 525600);
+        $("durationHint").textContent = !valid ? "Nhập số nguyên từ 1 phút đến 365 ngày."
+          : n === null ? "Tài khoản sẽ không tự mở khóa."
+          : "Dự kiến mở khóa lúc " + new Date(Date.now() + n * 60000).toLocaleString("vi-VN");
+        $("blockCount").textContent = input.value.length + "/" + input.maxLength;
+        $("confirmBlock").disabled = !valid || !input.value.trim();
+      }
+      input.oninput = duration.onchange = value.oninput = unit.onchange = validate;
+      validate();
+      dialog.returnValue = "";
+      return new Promise(resolve => {
+        dialog.onclose = () => {
+          resolve(dialog.returnValue === "block" && !$("confirmBlock").disabled
+            ? { reason: input.value.trim(), durationMinutes: minutes() } : null);
+          input.value = "";
+        };
+        dialog.showModal();
+      });
+    }
+    async function toggleBlock(u) {
+      const body = { blocked: !u.blocked };
+      if (u.blocked) {
+        if (!(await question("Mở khóa tài khoản " + u.username + "?", "Mở khóa"))) return;
+      } else {
+        const details = await askBlockReason(u.username);
+        if (!details) return;
+        Object.assign(body, details);
+      }
       try {
-        await api("/" + u.id + "/" + a, "POST", b || {});
-        toast(a === "delete" ? "Đã xóa tài khoản" : "Đã cập nhật");
+        await api("/" + u.id + "/block", "POST", body);
+        toast(u.blocked ? "Đã mở khóa tài khoản" : "Đã khóa tài khoản");
         await load({ keepDraft: true });
       } catch (e) {
         toast(e.message);
+      }
+    }
+    let expiryTimer;
+    function updateMembers(data) {
+      users = data.users;
+      $("summary").textContent = users.length + " tài khoản · " + users.filter(u => u.blocked).length + " đã khóa";
+      dashboard(data.system);
+      showUsers();
+      clearTimeout(expiryTimer);
+      const next = users.reduce((time, u) => u.blockedUntil
+        ? Math.min(time, Date.parse(u.blockedUntil)) : time, Infinity);
+      if (Number.isFinite(next)) {
+        expiryTimer = setTimeout(async () => {
+          if ($("page").hidden) return;
+          try {
+            updateMembers(await api());
+            if (activeTab === "community") loadCommunity();
+          } catch (e) { toast(e.message); }
+        }, Math.min(2147483647, Math.max(1000, next - data.system.now + 500)));
       }
     }
     async function load({ keepDraft = false, skipConfirm = false } = {}) {
@@ -2143,7 +2237,6 @@
           $("run" + k).setAttribute("aria-pressed", "false");
         if (!draft) savedConfig = JSON.stringify(data.config);
         c = draft || data.config;
-        users = data.users;
         $("gate").hidden = true;
         $("page").hidden = false;
         $("msg").textContent = " Đã kết nối";
@@ -2171,10 +2264,8 @@
           a.value = c[k].join("\n");
         }
         showExercises();
-        $("summary").textContent = users.length + " tài khoản · " + users.filter(u => u.blocked).length + " đã khóa";
-        dashboard(data.system);
+        updateMembers(data);
         records(data.telegram || []);
-        showUsers();
         showTab(activeTab);
       } catch (e) {
         if ($("page").hidden) $("gate").hidden = false;
@@ -2194,46 +2285,14 @@
       const table = gridTable(p, ["Tài khoản", "Họ tên", "Email", "Trạng thái", "Thao tác"]);
       for (const u of rows) {
         const tr = cells(table, [u.username, u.name, u.email]);
-        el(el(tr, "td"), "span", u.blocked ? "Đã khóa" : "Hoạt động").className =
+        const statusCell = el(tr, "td");
+        el(statusCell, "span", u.blocked ? "Đã khóa" : "Hoạt động").className =
           "account-status " + (u.blocked ? "locked" : "active");
-        const actions = el(el(tr, "td"), "div");
-        actions.className = "account-actions";
-        button(actions, "Chỉnh sửa", () => editAccount(u));
-        button(actions, u.blocked ? "Mở khóa" : "Khóa", () => act(u, "block"));
-        button(actions, "Xóa", () => act(u, "delete"));
-        actions.lastChild.className = "danger";
+        if (u.blocked) el(statusCell, "small", u.blockedUntil
+          ? "Đến " + new Date(u.blockedUntil).toLocaleString("vi-VN")
+          : "Mở khóa thủ công").className = "block-expiry";
+        button(el(tr, "td"), u.blocked ? "Mở khóa" : "Khóa", () => toggleBlock(u));
       }
-    }
-    function editAccount(u) {
-      const d = $("accountEditor"), draft = { username: u.username, name: u.name, email: u.email };
-      d.replaceChildren();
-      el(d, "h2", "Chỉnh sửa tài khoản");
-      field(d, draft, "username", "Tên đăng nhập");
-      field(d, draft, "name", "Họ tên");
-      field(d, draft, "email", "Email");
-      el(d, "p", "Đổi tên đăng nhập hoặc email sẽ yêu cầu thành viên đăng nhập lại.");
-      const warning = el(d, "p");
-      const actions = el(d, "div");
-      actions.className = "end";
-      button(actions, "Hủy", () => d.close());
-      button(actions, "Lưu tài khoản", async () => {
-        const saveButton = actions.lastChild;
-        if (saveButton.disabled) return;
-        saveButton.disabled = true;
-        warning.textContent = "";
-        try {
-          await api("/" + u.id + "/account", "POST", draft);
-          d.close();
-          toast("Đã lưu thông tin tài khoản");
-          await load({ keepDraft: true });
-        } catch (e) {
-          warning.textContent = e.message;
-        } finally {
-          saveButton.disabled = false;
-        }
-      });
-      actions.lastChild.className = "primary";
-      d.showModal();
     }
     function gridTable(parent, headers) {
       const wrap = el(parent, "div");
@@ -2375,16 +2434,106 @@
         "https://themagic5.com/cdn/shop/files/Gfree.jpg?v=1678848502&width=1600"
       ]
     };
-    let communityPage = 0,
+    let communityPage = 0, reportPage = 0,
       moderationSeq = 0;
     const revokeCommunity = () => {
-      for (const m of $("communityList").querySelectorAll("[data-blob]"))
+      for (const m of $("community").querySelectorAll("[data-blob]"))
         URL.revokeObjectURL(m.dataset.blob);
     };
+    function mediaPreview(box, post, seq) {
+      if (post.mediaType) {
+        button(
+          box,
+          "Xem " + (post.mediaType.startsWith("video/") ? "video" : "ảnh"),
+          async () => {
+            try {
+              const res = await fetch(
+                "/admin/api/community/media/" + post.id,
+                { headers: { Authorization: "Bearer " + $("key").value } },
+              );
+              if (!res.ok) throw Error("Không thể tải tệp");
+              const url = URL.createObjectURL(await res.blob());
+              if (seq !== moderationSeq || !box.isConnected) {
+                URL.revokeObjectURL(url);
+                return;
+              }
+              let m = box.querySelector("[data-blob]");
+              if (m) {
+                URL.revokeObjectURL(m.dataset.blob);
+                m.remove();
+              }
+              m = el(
+                box,
+                post.mediaType.startsWith("video/") ? "video" : "img",
+              );
+              m.dataset.blob = url;
+              m.src = url;
+              m.controls = true;
+              m.style.cssText =
+                "display:block;max-width:100%;max-height:360px;border-radius:12px;margin-top:12px";
+            } catch (e) {
+              toast(e.message);
+            }
+          },
+        );
+      }
+    }
+    async function loadMemberReports(seq) {
+      const list = $("memberReports"), pager = $("reportPager");
+      pager.replaceChildren();
+      list.textContent = "Đang tải báo cáo…";
+      try {
+        const data = await api("/community/reports?page=" + reportPage);
+        if (seq !== moderationSeq) return;
+        if (!data.reports.length && reportPage) {
+          reportPage = 0;
+          return loadMemberReports(seq);
+        }
+        list.replaceChildren();
+        if (!data.reports.length) el(list, "p", "Không có báo cáo tài khoản chờ xử lý.");
+        for (const { target, latest, items } of data.reports) {
+          const box = el(list, "div");
+          box.className = "box";
+          const head = el(box, "div");
+          head.className = "line";
+          el(head, "b", target.name + " · @" + target.username);
+          el(head, "small", items.length + " người báo cáo");
+          for (const item of items) {
+            const entry = el(box, "div");
+            entry.className = "report-item";
+            el(entry, "small", new Date(item.createdAt).toLocaleString("vi-VN"));
+            el(entry, "p", item.reason);
+            if (item.post) {
+              const details = el(entry, "details");
+              el(details, "summary", "Xem bài viết liên quan");
+              if (item.post.body) el(details, "p", item.post.body);
+              mediaPreview(details, item.post, seq);
+            }
+          }
+          const actions = el(box, "div");
+          actions.className = "end";
+          button(actions, "Bỏ qua", async () => {
+            if (!(await question("Bỏ qua các báo cáo đang xem về @" + target.username + "?", "Bỏ qua"))) return;
+            try {
+              await api("/community/reports/" + target.id + "/dismiss", "POST", { latest });
+              loadCommunity();
+            } catch (e) { toast(e.message); }
+          });
+          button(actions, "Khóa tài khoản", () => toggleBlock(target));
+          actions.lastChild.className = "primary";
+        }
+        if (reportPage) button(pager, "Trước", () => { reportPage--; loadCommunity(); });
+        if (reportPage || data.next) el(pager, "span", "Trang " + (reportPage + 1));
+        if (data.next) button(pager, "Sau", () => { reportPage++; loadCommunity(); });
+      } catch (e) {
+        if (seq === moderationSeq) list.textContent = e.message;
+      }
+    }
     async function loadCommunity() {
       const seq = ++moderationSeq,
         p = $("communityList");
       revokeCommunity();
+      loadMemberReports(seq);
       p.replaceChildren();
       el(p, "p", "Đang tải bài viết…");
       try {
@@ -2397,7 +2546,6 @@
         for (const post of data.posts) {
           const box = el(p, "div");
           box.className = "box";
-          box.style.marginTop = "12px";
           const head = el(box, "div");
           head.className = "line";
           el(
@@ -2410,49 +2558,16 @@
           el(
             box,
             "small",
-            (post.hidden ? "Đang ẩn" : "Đang hiển thị") +
+            (post.hidden ? "Đang ẩn" : post.author.blocked ? "Tác giả đang bị khóa" : "Đang hiển thị") +
               " · " +
               post.reports +
               " báo cáo",
           );
           for (const reason of post.reasons)
             el(box, "p", "Báo cáo: " + reason).style.color = "var(--bad)";
-          if (post.mediaType) {
-            button(
-              box,
-              "Xem " + (post.mediaType.startsWith("video/") ? "video" : "ảnh"),
-              async () => {
-                try {
-                  const res = await fetch(
-                    "/admin/api/community/media/" + post.id,
-                    { headers: { Authorization: "Bearer " + $("key").value } },
-                  );
-                  if (!res.ok) throw Error("Không thể tải tệp");
-                  const url = URL.createObjectURL(await res.blob());
-                  if (seq !== moderationSeq || !box.isConnected) {
-                    URL.revokeObjectURL(url);
-                    return;
-                  }
-                  let m = box.querySelector("[data-blob]");
-                  if (m) {
-                    URL.revokeObjectURL(m.dataset.blob);
-                    m.remove();
-                  }
-                  m = el(
-                    box,
-                    post.mediaType.startsWith("video/") ? "video" : "img",
-                  );
-                  m.dataset.blob = url;
-                  m.src = url;
-                  m.controls = true;
-                  m.style.cssText =
-                    "display:block;max-width:100%;max-height:360px;border-radius:12px;margin-top:12px";
-                } catch (e) {
-                  toast(e.message);
-                }
-              },
-            );
-          }
+          mediaPreview(box, post, seq);
+          if (post.reports && !post.author.blocked)
+            button(box, "Khóa tài khoản tác giả", () => toggleBlock(post.author));
           for (const [a, label] of [
             [
               post.hidden ? "restore" : "hide",

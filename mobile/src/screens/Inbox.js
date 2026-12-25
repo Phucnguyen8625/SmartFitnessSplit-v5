@@ -127,6 +127,7 @@ function usePages(inbox, path) {
   const chat = path.startsWith("messages/");
   const [items, setItems] = useState([]);
   const [readThrough, setReadThrough] = useState(null);
+  const [peer, setPeer] = useState(null);
   const [next, setNext] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -141,7 +142,10 @@ function usePages(inbox, path) {
       for (let i = 0; i < pages; i++) {
         const data = await request(path + (cursor ? "?before=" + encodeURIComponent(cursor) : ""));
         if (id !== seq.current) return;
-        if (chat && !before) setReadThrough(data.readThrough);
+        if (chat && !before) {
+          setReadThrough(data.readThrough);
+          setPeer(data.person);
+        }
         incoming.push(...data.items);
         cursor = data.next;
         if (!cursor) break;
@@ -179,7 +183,7 @@ function usePages(inbox, path) {
     load(null, true);
     return () => { seq.current++; };
   }, [signal, publicChange, load]);
-  return { items, setItems, readThrough, loading, error, reload: () => load(), footer: next ? (
+  return { items, setItems, peer, readThrough, loading, error, reload: () => load(), footer: next ? (
     <B compact disabled={loading} title={loading ? "Đang tải…" : "Xem thêm"}
       on={() => load(next)} style={{ margin: 12 }} />
   ) : null };
@@ -305,7 +309,7 @@ function Chat({ inbox, person, back }) {
   }
   return (
     <>
-      <Header title={person.name} person={person} back={back} />
+      <Header title={history.peer?.name || person.name} person={history.peer || person} back={back} />
       <Failure message={history.error} retry={history.reload} />
       {!history.items.length ? (
         <View style={{ flex: 1, justifyContent: "center" }}>

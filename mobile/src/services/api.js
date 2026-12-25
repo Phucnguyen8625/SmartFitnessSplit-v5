@@ -7,7 +7,7 @@ export const base = (
 ).replace(/\/+$/, "");
 export async function api(path, body, token) {
   const abort = new AbortController(),
-    timeout = setTimeout(() => abort.abort(), 12000);
+    timeout = setTimeout(() => abort.abort(), path === "avatar" ? 60000 : 12000);
   try {
     const res = await fetch(base + "/api/" + path, {
       method: body ? (path === "profile" ? "PUT" : "POST") : "GET",
@@ -22,6 +22,9 @@ export async function api(path, body, token) {
     if (!res.ok)
       throw Object.assign(Error(data.error || "Lỗi dữ liệu"), {
         status: res.status,
+        code: data.code,
+        reason: data.reason,
+        blockedUntil: data.blockedUntil,
       });
     return data;
   } catch (e) {

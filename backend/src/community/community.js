@@ -4,6 +4,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const jwt = require("jsonwebtoken");
 const multer = require("multer");
+const sharp = require("sharp");
 const { rateLimit } = require("express-rate-limit");
 const { registerInbox, addNotice, toggleNotice } = require("./inbox");
 const MINUTE = 60000,
@@ -58,7 +59,10 @@ module.exports = async function community(db, key) {
   );
   const temp = path.join(dir, "tmp");
   await fs.mkdir(temp, { recursive: true });
-  const finalPath = (x) => path.join(dir, x + ".bin");
+  const postFile = (x) => x + ".bin";
+  const avatarFile = (key) => "avatar-" + key + ".jpg";
+  const finalPath = (x) => path.join(dir, postFile(x));
+  const avatarPath = (key) => path.join(dir, avatarFile(key));
   const rm = (f) => fs.unlink(f).catch(() => {});
   const fetchOne = async (run, sql, args) => (await run(sql, args))[0];
   const read = (fn) => db.communityRead(fn),
@@ -119,7 +123,39 @@ module.exports = async function community(db, key) {
     id: user.id,
     name: user.name,
     username: user.username,
+    avatarId: user.avatarId,
   });
+  async function saveAvatar(q, r) {
+    const image = q.body?.image;
+    let avatarId = null, previous;
+    if (image !== null) {
+      check(typeof image === "string" && image.length, "Vui lòng chọn ảnh đại diện.");
+      check(image.length <= 8 * MB, "Ảnh đại diện tối đa 6 MB.", 413);
+      const bytes = Buffer.from(image, "base64");
+      check(sniff(bytes)?.startsWith("image/"), "Vui lòng chọn ảnh JPEG, PNG hoặc WebP.");
+      const jpeg = await sharp(bytes, { limitInputPixels: 50000000 })
+        .rotate().resize(320, 320, { fit: "cover" }).flatten({ background: "#fff" })
+        .jpeg({ quality: 84 }).toBuffer()
+        .catch(() => null);
+      check(jpeg, "Không thể đọc ảnh. Vui lòng chọn ảnh khác.");
+      avatarId = id();
+      await fs.writeFile(avatarPath(avatarId), jpeg, { flag: "wx" });
+    }
+    try {
+      await db.update(q.user.id, u => {
+        active(q);
+        previous = u.avatarId;
+        if (avatarId) u.avatarId = avatarId;
+        else delete u.avatarId;
+      });
+    } catch (error) {
+      if (avatarId) await rm(avatarPath(avatarId));
+      throw error;
+    }
+    if (validId(previous)) await rm(avatarPath(previous));
+    live.broadcast();
+    r.json({ avatarId });
+  }
   function signed(p, viewer) {
     return (
       "/community-media/" +
@@ -291,13 +327,24 @@ module.exports = async function community(db, key) {
         "Cache-Control": "private, no-store",
         "Referrer-Policy": "no-referrer",
       });
-      r.sendFile(finalPath(p.id), { acceptRanges: true }, (e) => {
+      r.sendFile(postFile(p.id), { root: dir, acceptRanges: true }, (e) => {
         if (e && !r.headersSent) r.sendStatus(e.statusCode || 404);
       });
     });
   }
   function userRoutes(app) {
     const root = "/api/community";
+    app.post("/api/avatar", limited, saveAvatar);
+    app.get("/api/avatars/:userId/:avatarId", (q, r) => {
+      const owner = db.users.get(q.params.userId);
+      check(owner && !owner.blocked && validId(owner.avatarId) && owner.avatarId === q.params.avatarId,
+        "Không tìm thấy ảnh đại diện", 404);
+      r.set({
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+      }).sendFile(avatarFile(owner.avatarId), { root: dir });
+    });
     registerInbox(app, root, { db, active, check, clean, member, read, write, live, validId });
     app.get(root + "/feed", async (q, r) => {
       const scope = q.query.scope === "following" ? "following" : "all";
@@ -556,6 +603,27 @@ module.exports = async function community(db, key) {
       live.broadcast();
       r.json({ ok: true });
     });
+    app.post(root + "/members/:id/report", limited, async (q, r) => {
+      const reason = clean(q.body?.reason, 240);
+      const postId = q.body.postId ?? null;
+      await write(async run => {
+        const reporter = active(q);
+        const target = db.users.get(q.params.id);
+        check(target && !target.blocked, "Thành viên không khả dụng", 404);
+        check(target.id !== reporter.id, "Không thể báo cáo chính mình");
+        if (postId !== null) {
+          const post = await ensurePost(run, postId);
+          check(post.user_id === target.id, "Bài viết không thuộc thành viên này");
+        }
+        // A repeated report updates the same member's evidence, not the vote count.
+        await run("DELETE FROM community_member_reports WHERE target_id=? AND reporter_id=?",
+          [target.id, reporter.id]);
+        await run(`INSERT INTO community_member_reports
+          (target_id, reporter_id, post_id, reason, created_at) VALUES(?,?,?,?,?)`,
+          [target.id, reporter.id, postId, reason, now()]);
+      });
+      r.json({ ok: true });
+    });
     app.post(root + "/posts/:id/report", limited, async (q, r) => {
       const reason = clean(q.body.reason, 240);
       await write(async (run) => {
@@ -578,6 +646,40 @@ module.exports = async function community(db, key) {
     });
   }
   function adminRoutes(app) {
+    app.get("/admin/api/community/reports", async (q, r) => {
+      const page = Math.max(0, Math.min(10000, Math.floor(Number(q.query.page) || 0)));
+      const result = await read(async run => {
+        const groups = await run(`SELECT target_id, MAX(created_at) latest
+          FROM community_member_reports WHERE reviewed_at IS NULL
+          GROUP BY target_id ORDER BY latest DESC, target_id LIMIT 6 OFFSET ${page * 5}`);
+        const ids = groups.slice(0, 5).map(g => g.target_id);
+        const rows = ids.length ? await run(`SELECT r.target_id,r.reason,r.created_at,
+            p.id post_id,p.body,p.media_type
+          FROM community_member_reports r LEFT JOIN community_posts p ON p.id=r.post_id
+          WHERE r.reviewed_at IS NULL AND r.target_id IN (${ids.map(() => "?").join(",")})
+          ORDER BY r.created_at DESC`, ids) : [];
+        return {
+          next: groups.length > 5,
+          reports: groups.slice(0, 5).map(group => ({
+            target: member(db.users.get(group.target_id)),
+            latest: group.latest,
+            items: rows.filter(row => row.target_id === group.target_id).map(row => ({
+              reason: row.reason, createdAt: row.created_at,
+              post: row.post_id ? { id: row.post_id, body: row.body, mediaType: row.media_type } : null,
+            })),
+          })),
+        };
+      });
+      r.json(result);
+    });
+    app.post("/admin/api/community/reports/:id/dismiss", async (q, r) => {
+      const latest = q.body?.latest;
+      check(typeof latest === "string" && Number.isFinite(Date.parse(latest)) &&
+        new Date(latest).toISOString() === latest, "Vui lòng tải lại báo cáo");
+      await write(run => run(`UPDATE community_member_reports SET reviewed_at=?
+        WHERE target_id=? AND reviewed_at IS NULL AND created_at<=?`, [now(), q.params.id, latest]));
+      r.json({ ok: true });
+    });
     app.get("/admin/api/community/posts", async (q, r) => {
       const page = Math.max(
         0,
@@ -597,7 +699,7 @@ module.exports = async function community(db, key) {
       r.json({
         posts: rows.slice(0, 20).map((p) => ({
           id: p.id,
-          author: member(db.users.get(p.user_id) || {}),
+          author: { ...member(db.users.get(p.user_id) || {}), blocked: !!db.users.get(p.user_id)?.blocked },
           body: p.body,
           mediaType: p.media_type,
           hidden: !!p.hidden,
@@ -618,7 +720,7 @@ module.exports = async function community(db, key) {
         "Content-Type": p.media_type,
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
-      }).sendFile(finalPath(p.id));
+      }).sendFile(postFile(p.id), { root: dir });
     });
     app.post("/admin/api/community/posts/:id", async (q, r) => {
       await write(async (run) => {

@@ -8,7 +8,7 @@ const os = require("node:os");
 const WebSocket = require("ws");
 
 async function setup(t) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "fitness-inbox-"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), ".fitness-inbox-"));
   process.env.DB_FILE = path.join(dir, "inbox.db");
   process.env.COMMUNITY_MEDIA_DIR = path.join(dir, "media");
   process.env.ADMIN_KEY = "admin-test";
@@ -58,8 +58,157 @@ async function setup(t) {
   }
   return { a: await register("test_alpha"), b: await register("test_bravo"),
     c: await register("test_charlie"), request, listen, seed: (fn) => db.communityWrite(fn),
+    getAvatar: (account, owner, key) => fetch(url + "/api/avatars/" + owner.id + "/" + key, {
+      headers: account ? { Authorization: "Bearer " + account.token } : {},
+    }),
     restart: async () => { await stop(); await start(); } };
 }
+
+test("Ảnh đại diện riêng từng tài khoản, lưu bền và hiển thị trong cộng đồng, tin nhắn", async t => {
+  const sharp = require("sharp");
+  const { a, b, request, getAvatar, restart } = await setup(t);
+  const image = (await sharp({ create: { width: 500, height: 400, channels: 3, background: "#238559" } })
+    .png().toBuffer()).toString("base64");
+  const before = await request(a, "/api/me");
+  await request(null, "/api/avatar", { image }, 401);
+  const { avatarId } = await request(a, "/api/avatar", { image, userId: b.id });
+  assert.ok(avatarId);
+  assert.equal((await request(b, "/api/me")).avatarId, undefined);
+  assert.equal((await getAvatar(null, a, avatarId)).status, 401);
+  assert.equal((await getAvatar(b, b, avatarId)).status, 404);
+  const res = await getAvatar(b, a, avatarId);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "image/jpeg");
+  const meta = await sharp(Buffer.from(await res.arrayBuffer())).metadata();
+  assert.deepEqual([meta.width, meta.height, meta.format], [320, 320, "jpeg"]);
+  await request(a, "/api/avatar", {}, 400);
+  await request(a, "/api/avatar", { image: "/9j/AA==" }, 400);
+  await request(a, "/api/avatar", { image: "abc" }, 400);
+  await request(a, "posts", { body: "Chào mọi người" }, 201);
+  await request(a, "messages/" + b.id, { body: "Xin chào" }, 201);
+  await restart();
+  const login = await request(null, "/api/login", { username: a.username, password: "localTest123" });
+  const me = await request(login, "/api/me");
+  assert.equal(me.avatarId, avatarId);
+  assert.deepEqual(me.plan, before.plan);
+  assert.equal((await request(b, "feed")).posts[0].author.avatarId, avatarId);
+  assert.equal((await request(b, "messages")).items[0].person.avatarId, avatarId);
+  const next = await request(login, "/api/avatar", { image });
+  assert.notEqual(next.avatarId, avatarId);
+  assert.equal((await getAvatar(b, a, avatarId)).status, 404);
+  assert.equal((await request(b, "members?q=test_alpha")).members[0].avatarId, next.avatarId);
+  assert.equal((await getAvatar(b, a, next.avatarId)).status, 200);
+  await request(login, "/api/avatar", { image: null });
+  assert.equal((await getAvatar(b, a, next.avatarId)).status, 404);
+  assert.equal((await request(b, "feed")).posts[0].author.avatarId, undefined);
+  assert.deepEqual(await fs.readdir(process.env.COMMUNITY_MEDIA_DIR), ["tmp"]);
+});
+
+test("Chỉ thiết bị của thành viên bị khóa nhận lý do, vẫn xem được sau khi máy chủ khởi động lại", async t => {
+  const { a, b, request, listen, restart } = await setup(t);
+  const devices = await Promise.all([listen(a), listen(a)]);
+  const other = await listen(b);
+  const signal = AbortSignal.timeout(5000);
+  const notices = devices.map(ws => once(ws, "message", { signal }));
+  const closed = devices.map(ws => once(ws, "close", { signal }));
+  const changed = once(other, "message", { signal });
+  const reason = "Vi phạm quy định cộng đồng. ".repeat(10).trim();
+  const { blockedUntil } = await request({ token: "admin-test" }, "/admin/api/" + a.id + "/block",
+    { blocked: true, reason, durationMinutes: 60 });
+  assert.ok(Date.parse(blockedUntil) > Date.now() + 59 * 60000);
+  for (const [notice] of await Promise.all(notices))
+    assert.deepEqual(JSON.parse(notice), { type: "accountBlocked", reason, blockedUntil });
+  for (const [code, reason] of await Promise.all(closed)) {
+    assert.equal(code, 4003);
+    assert.equal(reason.toString(), "ACCOUNT_BLOCKED");
+  }
+  assert.deepEqual(JSON.parse((await changed)[0]), { type: "changed" });
+  assert.equal(other.readyState, WebSocket.OPEN);
+  assert.equal((await request(a, "inbox", undefined, 401)).code, "ACCOUNT_BLOCKED");
+  await request(b, "inbox");
+  await restart();
+  const denied = await request(a, "inbox", undefined, 401);
+  assert.equal(denied.reason, reason);
+  assert.equal(denied.blockedUntil, blockedUntil);
+});
+
+test("Báo cáo tài khoản, kiểm duyệt và tự mở khóa đúng hạn kể cả sau khi khởi động lại", async t => {
+  const { a, b, c, request, restart } = await setup(t);
+  const admin = { token: "admin-test" };
+  const report = "members/" + b.id + "/report";
+  const queue = "/admin/api/community/reports";
+  const block = "/admin/api/" + b.id + "/block";
+  const post = await request(b, "posts", { body: "Mời tham gia nhóm" }, 201);
+  const unrelated = await request(c, "posts", { body: "Bài khác" }, 201);
+  await request(b, report, { reason: "Tự báo cáo" }, 400);
+  await request(a, report, { reason: "   " }, 400);
+  await request(a, report, { reason: "Sai tác giả", postId: unrelated.id }, 400);
+  await request(a, report, { reason: "Spam" });
+  await request(a, report, { reason: "Quảng cáo", postId: post.id });
+  await request(c, report, { reason: "Quấy rối" });
+  await request(b, queue, undefined, 403);
+  await restart();
+  const { reports } = await request(admin, queue);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].target.id, b.id);
+  assert.equal(reports[0].items.length, 2);
+  assert.equal(reports[0].items.find(x => x.post)?.post.body, "Mời tham gia nhóm");
+  assert.ok(!JSON.stringify(reports).includes(a.id));
+  await request(b, "inbox");
+  const dismiss = queue + "/" + b.id + "/dismiss";
+  await request(a, dismiss, { latest: reports[0].latest }, 403);
+  await request(admin, dismiss, { latest: reports[0].latest });
+  assert.equal((await request(admin, queue)).reports.length, 0);
+  await request(b, "inbox");
+  await request(a, report, { reason: "Báo cáo mới" });
+  const start = Date.now();
+  const time = t.mock.method(Date, "now", () => start);
+  const reason = "Vi phạm tiêu chuẩn cộng đồng";
+  const lock = () => request(admin, block, { blocked: true, reason, durationMinutes: 1 });
+  const { blockedUntil } = await lock();
+  assert.equal(Date.parse(blockedUntil), start + 60000);
+  assert.equal((await request(admin, queue)).reports.length, 0);
+  assert.ok(!(await request(a, "feed")).posts.some(p => p.author.id === b.id));
+  const credentials = { username: b.username, password: "localTest123" };
+  time.mock.mockImplementation(() => start + 59999);
+  assert.equal((await request(null, "/api/login", credentials, 403)).blockedUntil, blockedUntil);
+  time.mock.mockImplementation(() => start + 60000);
+  const fresh = await request(null, "/api/login", credentials);
+  await request(fresh, "inbox");
+  await request(b, "inbox", undefined, 401);
+  assert.ok((await request(a, "feed")).posts.some(p => p.author.id === b.id));
+  await lock();
+  time.mock.mockImplementation(() => start + 130000);
+  await restart();
+  const member = (await request(admin, "/admin/api")).users.find(x => x.id === b.id);
+  assert.equal(member.blocked, false);
+  assert.equal(member.blockedUntil, null);
+  await request(null, "/api/login", credentials);
+});
+
+test("Push chỉ tới thiết bị người nhận, chuyển tài khoản và đăng xuất", async t => {
+  const { a, b, c, request, restart } = await setup(t);
+  const calls = [];
+  t.mock.method(require("axios"), "post", async (url, payload) => {
+    calls.push(payload);
+    return { data: { data: [{ status: "ok" }] } };
+  });
+  const token = "ExponentPushToken[test-phone]";
+  await request(null, "push", { token }, 401);
+  await request(b, "push", { token: "wrong" }, 400);
+  await request(c, "push", { token });
+  await request(b, "push", { token });
+  await restart();
+  const send = who => request(a, "messages/" + who.id, { body: "private" }, 201);
+  await send(c);
+  await send(b);
+  await request(b, "push", { token, remove: true });
+  await send(b);
+  await request(b, "inbox");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].map(x => x.to), [token]);
+  assert.ok(!JSON.stringify(calls).includes("private"));
+});
 
 test("Chat riêng: đúng người nhận, đã đọc, phân trang và lưu khi khởi động lại", async (t) => {
   const { a, b, c, request, listen, restart } = await setup(t);
@@ -106,7 +255,7 @@ test("Chat riêng: đúng người nhận, đã đọc, phân trang và lưu khi
   assert.equal((await request(a, "inbox")).messages, 0);
   assert.equal((await request(a, toB)).readThrough, null);
   const admin = { token: "admin-test" };
-  await request(admin, "/admin/api/" + b.id + "/block", {});
+  await request(admin, "/admin/api/" + b.id + "/block", { blocked: true, reason: "Spam tin nhắn" });
   await request(a, toB, { body: "blocked" }, 404);
   assert.equal((await request(a, "messages")).items.length, 0);
   assert.equal((await request(a, "inbox")).messages, 0);

@@ -1,6 +1,9 @@
 import React from "react";
-import { View } from "react-native";
+import { Image, View } from "react-native";
 import { T, usePalette } from "./ui";
+import { base } from "../services/api";
+
+export const AvatarSession = React.createContext("");
 
 export function timeLabel(at) {
   const d = new Date(at),
@@ -16,12 +19,17 @@ export function timeLabel(at) {
 }
 export function Avatar({ person, size = 44 }) {
   const { lime, bg } = usePalette();
+  const token = React.useContext(AvatarSession);
+  const [failed, setFailed] = React.useState(null);
+  const avatar = person.avatarId;
   return (
     <View
       style={{
         width: size,
         height: size,
         borderRadius: size / 2,
+        overflow: "hidden",
+        flexShrink: 0,
         backgroundColor: lime,
         alignItems: "center",
         justifyContent: "center",
@@ -34,6 +42,17 @@ export function Avatar({ person, size = 44 }) {
           .pop()[0]
           .toUpperCase()}
       </T>
+      {!!token && !!avatar && failed !== avatar && (
+        <Image
+          key={avatar}
+          source={{
+            uri: base + "/api/avatars/" + encodeURIComponent(person.id) + "/" + encodeURIComponent(avatar),
+            headers: { Authorization: "Bearer " + token },
+          }}
+          onError={() => setFailed(avatar)}
+          style={{ position: "absolute", width: size, height: size, borderRadius: size / 2 }}
+        />
+      )}
     </View>
   );
 }

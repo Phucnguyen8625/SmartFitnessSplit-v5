@@ -245,7 +245,7 @@ export function Community({ u, token, onExpired, refreshSignal = 0, online, feed
         .json()
         .catch(() => ({ error: "Máy chủ không thể xử lý yêu cầu" }));
       if (!res.ok) {
-        if (res.status === 401 && mounted.current) onExpired();
+        if (res.status === 401 && mounted.current) onExpired(token, data);
         throw Error(data.error || "Lỗi kết nối");
       }
       return data;
@@ -598,6 +598,18 @@ export function Community({ u, token, onExpired, refreshSignal = 0, online, feed
     setAuthor(person);
     setScope("all");
   };
+  function startReport(person, post, account) {
+    setPlaying(null);
+    setReason("");
+    setReport({ id: person.id, person, post, account });
+  }
+  function reportOptions(post) {
+    Alert.alert("Báo cáo vi phạm", "Chọn nội dung cần quản trị viên xem xét.", [
+      { text: "Báo cáo bài viết", onPress: () => startReport(post.author, post, false) },
+      { text: "Báo cáo tài khoản", onPress: () => startReport(post.author, post, true) },
+      { text: "Hủy", style: "cancel" },
+    ]);
+  }
   return (
     <View style={{ gap: 16 }}>
       <View style={{ ...spread, alignItems: "flex-end" }}>
@@ -734,7 +746,16 @@ export function Community({ u, token, onExpired, refreshSignal = 0, online, feed
       )}
       {loading && !posts.length && <ActivityIndicator color={lime} />}
       {author && author.id !== u.id && (
-        <B compact icon={Send} title={"Nhắn tin cho " + author.name} on={() => onMessage(author)} />
+        <View style={card}>
+          <View style={row}>
+            <Avatar person={author} />
+            <T b style={{ flex: 1 }}>{author.name} · @{author.username}</T>
+          </View>
+          <View style={{ ...row, flexWrap: "wrap" }}>
+            <B compact icon={Send} title="Nhắn tin" on={() => onMessage(author)} />
+            <B compact icon={Flag} title="Báo cáo tài khoản" on={() => startReport(author, null, true)} />
+          </View>
+        </View>
       )}
       {!loading && !failed && !posts.length && (focusPost ? (
         <T color={muted}>Bài viết này không còn hiển thị.</T>
@@ -810,7 +831,7 @@ export function Community({ u, token, onExpired, refreshSignal = 0, online, feed
               <Pressable
                 accessibilityLabel="Tùy chọn bài viết"
                 onPress={() =>
-                  p.mine ? remove(p) : (setReason(""), setReport(p))
+                  p.mine ? remove(p) : reportOptions(p)
                 }
               >
                 <Ellipsis color={muted} size={22} />
@@ -1095,17 +1116,27 @@ export function Community({ u, token, onExpired, refreshSignal = 0, online, feed
         </Sheet>
       )}
       {report && (
-        <Sheet title="Báo cáo bài viết" close={() => setReport(null)}>
+        <Sheet title={report.account ? "Báo cáo tài khoản" : "Báo cáo bài viết"} close={() => setReport(null)}>
+          <T b>{report.person.name} · @{report.person.username}</T>
+          {report.account && report.post && (
+            <View style={card}>
+              <T b size={13}>Bài viết đính kèm</T>
+              <T numberOfLines={3}>{report.post.body || "Bài viết có ảnh hoặc video"}</T>
+            </View>
+          )}
           <T color={muted}>
-            Nội dung báo cáo được gửi đến quản trị viên để xem xét.
+            {report.account
+              ? "Mô tả hành vi có dấu hiệu vi phạm tiêu chuẩn cộng đồng để quản trị viên xem xét. Thành viên này sẽ không thấy tên bạn."
+              : "Nội dung báo cáo được gửi đến quản trị viên để xem xét."}
           </T>
           <Input
             multiline
             value={reason}
             set={setReason}
-            placeholder="Lý do báo cáo"
+            placeholder={report.account ? "Ví dụ: Gửi quảng cáo liên tục, quấy rối…" : "Lý do báo cáo"}
             maxLength={240}
           />
+          <T size={12} color={muted} style={{ textAlign: "right" }}>{reason.length}/240</T>
           <B
             primary
             disabled={busy || !reason.trim()}
@@ -1113,9 +1144,11 @@ export function Community({ u, token, onExpired, refreshSignal = 0, online, feed
             icon={Flag}
             on={() =>
               action(async () => {
-                await req("posts/" + report.id + "/report", { reason });
+                if (report.account)
+                  await req("members/" + report.person.id + "/report", { reason, postId: report.post?.id });
+                else await req("posts/" + report.post.id + "/report", { reason });
                 setReport(null);
-                Alert.alert("Đã gửi báo cáo");
+                Alert.alert("Đã gửi báo cáo", "Quản trị viên sẽ xem xét nội dung bạn cung cấp.");
               })
             }
           />

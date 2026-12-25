@@ -16,8 +16,17 @@ const {
 const { simulate, weatherNow } = require("./src/fitness/features");
 const { schedule } = require("./src/fitness/jobs");
 const { live } = require("./src/fitness/integrations");
+const { unblock, blockExpiry } = require("./src/blocks");
 const key = process.env.JWT_SECRET || crypto.randomBytes(48);
 const hash = require("util").promisify(crypto.scrypt);
+function blockedAccount(user) {
+  return {
+    code: "ACCOUNT_BLOCKED",
+    error: "Tài khoản đã bị khóa",
+    reason: user.blockReason || "",
+    blockedUntil: user.blockedUntil || null,
+  };
+}
 function check(ok, msg = "Dữ liệu không hợp lệ", status = 400) {
   if (!ok) throw Object.assign(Error(msg), { status });
 }
@@ -143,6 +152,13 @@ async function build() {
     app = express();
   if (process.env.TRUST_PROXY_HOPS === "1") app.set("trust proxy", 1);
   app.use(express.json({ limit: "9mb" }));
+  const community = await require("./src/community/community")(db, key);
+  const expiry = blockExpiry(db, community.broadcast);
+  await expiry.flush();
+  app.use(["/api", "/admin/api", "/community-media"], async (q, r, next) => {
+    await expiry.flush();
+    next();
+  });
   const cfg = () => db.config;
   const day = () => clock().slice(0, 10);
   const sign = (u) =>
@@ -291,18 +307,20 @@ async function build() {
       );
     check(
       u &&
-        !u.blocked &&
         crypto.timingSafeEqual(
           await hash(String(q.body.password), u.salt, 64),
           Buffer.from(u.password, "hex"),
         ),
-      "Sai tài khoản, mật khẩu hoặc tài khoản đã bị khóa",
+      "Sai tài khoản hoặc mật khẩu",
     );
-    r.json({ token: sign(u) });
+    await expiry.flush();
+    const current = db.users.get(u.id);
+    if (current?.blocked) return r.status(403).json(blockedAccount(current));
+    check(current && current.password === u.password, "Vui lòng đăng nhập lại", 401);
+    r.json({ token: sign(current) });
   });
-  const community = await require("./src/community/community")(db, key);
   community.publicRoutes(app);
-  app.get("/admin", (q, r) => r.sendFile(__dirname + "/admin/index.html"));
+  app.get("/admin", (q, r) => r.sendFile("admin/index.html", { root: __dirname }));
   app.use("/admin/api", (q, r, next) => {
     check(
       process.env.ADMIN_KEY &&
@@ -318,13 +336,15 @@ async function build() {
       config: cfg(),
       system: {
         today: day(),
+        now: Date.now(),
         database: db.driver,
         weather: live.weatherName,
         telegram: live.enabled,
         tick: db.lastTick || null,
       },
       users: [...db.users.values()].map(
-        ({ id, username, email, name, blocked }) => ({ id, username, email, name, blocked: !!blocked }),
+        ({ id, username, email, name, blocked, blockedUntil }) =>
+          ({ id, username, email, name, blocked: !!blocked, blockedUntil: blockedUntil || null }),
       ),
       telegram: [...db.users.values()]
         .flatMap(u => (u.telegramHistory || []).map(({ at, tries, ok }) => ({ at, tries, ok })))
@@ -358,34 +378,33 @@ async function build() {
   });
   app.post("/admin/api/:id/:action", async (q, r) => {
     const { id, action } = q.params;
-    check(["delete", "account", "block"].includes(action), "Thao tác không được hỗ trợ", 404);
-    if (action === "delete") {
-      await community.removeFiles(await db.remove(id));
-    } else
-      await db.update(id, (u, exists) => {
-        check(exists);
-        if (action === "block") {
-          u.blocked = !u.blocked;
-          u.version++;
-        } else if (action === "account") {
-          const username = str(q.body.username, 50).toLowerCase(),
-            email = str(q.body.email, 160).toLowerCase(),
-            name = str(q.body.name);
-          check(/^[a-z0-9_.-]{3,50}$/.test(username), "Tên đăng nhập không hợp lệ");
-          check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Email không hợp lệ");
-          check(![...db.users.values()].some((x) =>
-            x.id !== id && (x.username === username || x.email === email)),
-            "Tên đăng nhập hoặc email đã được sử dụng", 409);
-          if (username !== u.username || email !== u.email) u.version++;
-          Object.assign(u, { username, email, name });
-        }
-      });
+    check(action === "block", "Thao tác không được hỗ trợ", 404);
+    const updated = await db.update(id, (u, exists) => {
+      check(exists);
+      const { blocked, reason, durationMinutes = null } = q.body || {};
+      check(typeof blocked === "boolean", "Cần chọn khóa hoặc mở khóa tài khoản");
+      check(blocked !== !!u.blocked, "Trạng thái tài khoản đã thay đổi. Hãy tải lại danh sách.", 409);
+      if (!blocked) return unblock(u);
+      check(typeof reason === "string" && reason.trim() && reason.trim().length <= 300,
+        "Vui lòng nhập lý do khóa tài khoản từ 1 đến 300 ký tự.");
+      check(durationMinutes === null || (Number.isSafeInteger(durationMinutes) &&
+        durationMinutes >= 1 && durationMinutes <= 525600),
+        "Thời hạn khóa phải từ 1 phút đến 365 ngày.");
+      u.blockReason = reason.trim();
+      u.blockedUntil = durationMinutes === null ? null : new Date(Date.now() + durationMinutes * 60000).toISOString();
+      u.blocked = true;
+      u.version++;
+    });
+    expiry.schedule();
     community.broadcast();
-    r.json({ ok: true });
+    r.json({ ok: true, blockedUntil: updated.blockedUntil || null });
   });
   app.use("/api", (q, r, next) => {
     const token = jwt.verify((q.headers.authorization || "").slice(7), key),
       u = db.users.get(token.sub);
+    // Only sessions invalidated by this block may read its reason.
+    if (u?.blocked && token.version === u.version - 1)
+      return r.status(401).json(blockedAccount(u));
     check(
       u && !u.blocked && token.version === u.version,
       "Vui lòng đăng nhập lại",
@@ -535,6 +554,10 @@ async function build() {
     }),
   );
   app.use((e, q, r, next) => {
+    // A member can be blocked while an authenticated write is waiting in the queue.
+    const current = q.user && db.users.get(q.user.id);
+    if (e.status === 401 && current?.blocked && q.user.version === current.version - 1)
+      return r.status(401).json(blockedAccount(current));
     const bad = e.name.includes("Token") || e.name === "JsonWebTokenError";
     if (!bad && !e.status) console.error(e.message);
     r.status(bad ? 401 : e.status || 500).json({

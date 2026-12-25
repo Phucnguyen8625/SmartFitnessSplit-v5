@@ -1,66 +1,60 @@
 # Smart Fitness Split V5
 
-Ứng dụng React Native và Expo để quản lý lịch tập, ghi tiến độ và chia sẻ bài viết. Docker chạy MySQL và API Express. Expo chạy trực tiếp trên máy tính.
+Đồ án môn Ngôn ngữ kịch bản. Ứng dụng tạo lịch tập theo số buổi và dụng cụ, ghi nhật ký, theo dõi tiến độ và tự dời lịch khi bỏ lỡ buổi tập. Thành viên có thể đăng bài, nhắn tin và nhận thông báo. Trang quản trị dùng để quản lý tài khoản, kiểm duyệt bài viết, chỉnh kho bài tập và mô phỏng các quy tắc tự động.
 
-## Chạy trên Windows
+## Chạy thử trên Windows
 
-1. Mở Docker Desktop, đợi Engine chạy. Dùng Node.js 24 trên laptop và Expo Go trên điện thoại.
-2. Mở terminal tại thư mục có `compose.yaml` và chạy **`npm.cmd start`**. Lệnh này đợi MySQL và API sẵn sàng rồi khởi động Expo. Nếu thiếu thư viện mobile, trình khởi động cài chúng từ tệp khóa. Bạn cũng có thể nhấp đúp **CHAY-APP.bat** hoặc **CHAY-APP.vbs**.
-3. Giữ terminal mở, kết nối hai thiết bị cùng Wi-Fi rồi quét mã QR trong terminal hoặc trên [trang QR](http://localhost:8082) bằng Camera iPhone hoặc Expo Go trên Android. Nếu cổng bận, dùng địa chỉ được in trong terminal.
-4. Nhấn **Ctrl+C** để dừng Expo. MySQL và API tiếp tục chạy. Khi hai dịch vụ đã chạy sẵn, dùng **`npm.cmd run mobile`** để mở lại Expo. Dừng nhóm **smartfitness-v5** trong Docker Desktop khi không dùng máy chủ nữa.
+Cài [Node.js 24](https://nodejs.org/) trên máy tính và [Expo Go](https://expo.dev/go) tương thích SDK 58 trên điện thoại. Lần đầu cần Internet để tải thư viện. Mở PowerShell tại thư mục chứa `package.json` và `compose.yaml`. Chọn **một** trong các cách sau.
 
-**Dùng iPhone thật** cần đăng nhập cùng tài khoản Expo trên điện thoại và máy tính. Sau khi cài thư viện mobile, kiểm tra bằng `npm.cmd run expo:whoami` tại thư mục gốc. Nếu chưa đăng nhập hoặc tên tài khoản khác, chạy `npm.cmd run expo:login` và đăng nhập trên trình duyệt. Sau đó mở lại Expo bằng `npm.cmd run mobile` và quét mã QR mới.
+| Cách chạy | Khởi động | Nơi lưu dữ liệu |
+|---|---|---|
+| Cùng Wi-Fi, không cần Docker | Nhấp đúp **CHAY-LOCAL.bat** | SQLite trong `backend/fitness.db` khi chưa cấu hình MySQL riêng |
+| Cùng Wi-Fi, dùng Docker | Mở Docker Desktop, đợi Engine sẵn sàng rồi chạy `npm.cmd start` | MySQL trong Docker |
+| Điện thoại dùng 4G/5G | Mở Docker Desktop rồi nhấp đúp **CHAY-4G.bat** | Dùng chung MySQL với chế độ Docker |
 
-Mở [trang quản trị](http://localhost:3000/admin) bằng `ADMIN_KEY` trong `.env.docker`. Kiểm tra [trạng thái API](http://localhost:3000/health). Xem [hướng dẫn Docker](docs/DOCKER.md) nếu IP Wi-Fi thay đổi.
+1. Giữ cửa sổ chạy mở. Với Wi-Fi, dùng cùng mạng riêng trên hai thiết bị. Với 4G, đợi trang QR của phiên mới tự mở.
+2. Quét mã trong terminal hoặc trên trang QR bằng **Expo Go → Scan QR Code** trên Android hoặc **Camera** trên iPhone. Nếu Expo Go yêu cầu đăng nhập, xem [xử lý kết nối](#xử-lý-kết-nối).
+3. Chọn **Tạo tài khoản mới**, nhập thông tin mẫu và giải phép tính xác nhận. Mỗi cơ sở dữ liệu mới bắt đầu với danh sách thành viên trống.
+4. Mở [trang quản trị](http://localhost:3000/admin) trên máy tính. Dùng `ADMIN_KEY` trong `backend/.env` khi chạy local hoặc `.env.docker` khi chạy Docker và 4G. Trình khởi động tự tạo tệp này lần đầu.
 
-## Quản trị
+Nhấn **Ctrl+C** để kết thúc phiên. Với Docker, API và MySQL vẫn chạy. Dùng `npm.cmd run docker:down` để dừng và gỡ container mà vẫn giữ dữ liệu. Dừng API hiện tại trước khi đổi giữa local và Docker vì cả hai dùng cổng 3000.
 
-Mục Thành viên quản lý thông tin tài khoản và trạng thái khóa. Admin quản lý hệ thống, kiểm duyệt cộng đồng, cấu hình quy tắc chung và danh mục. Lịch tập, chỉ số và nhật ký cá nhân chỉ được quản lý trong ứng dụng của thành viên. Kho bài tập hiển thị ảnh tham khảo giống app và hỗ trợ ảnh tải riêng. Sau khi sửa admin hoặc API, chạy `npm.cmd run docker:up` rồi tải lại trang quản trị.
+### Chạy local bằng terminal
 
-## Tin nhắn và thông báo
+Các lệnh sau tương đương lần chạy đầu của `CHAY-LOCAL.bat`.
 
-Nếu vừa cập nhật backend, chạy `npm.cmd start` để Docker dựng lại API và tự thêm bảng dữ liệu. Giữ nguyên volume MySQL. Mở lại dự án trong Expo Go.
+```powershell
+npm.cmd run setup
+npm.cmd run start:local
+```
 
-- Chạm **Tin nhắn** (bong bóng hội thoại) trên thanh trên cùng. Tìm tên hoặc tài khoản, chọn người nhận rồi gửi tin văn bản. Bạn cũng có thể chạm biểu tượng máy bay giấy cạnh tác giả bài viết hoặc trong danh sách thành viên.
-- Chạm **Thông báo** (chuông) để xem lượt thích, bình luận, phản hồi và người theo dõi mới. Chạm một mục để xem bài viết, bình luận hoặc bài của người theo dõi. **Đọc tất cả** áp dụng cho thông báo cộng đồng. Tin nhắn được đánh dấu đã xem khi mở cuộc trò chuyện.
-- Chuyển sang **Lịch tập** trong chuông để xem các nhắc nhở đã lưu. Tin nhắn và tương tác cộng đồng hiển thị trong ứng dụng, chưa gửi thông báo đẩy khi đóng app.
+### Docker và 4G
 
-Để thử, mở cùng mã QR trên hai điện thoại cùng Wi-Fi, đăng nhập hai tài khoản khác nhau và gửi tin qua lại. Tin nhắn được lưu trên máy chủ và API chỉ cho hai người tham gia xem. Nội dung chưa mã hóa đầu cuối.
+- `npm.cmd start` dựng API, đợi MySQL và API sẵn sàng rồi chạy Expo trên máy tính. Nếu thiếu thư viện mobile, trình khởi động tự cài từ tệp khóa. Mở [trang QR Wi-Fi](http://localhost:8082) hoặc dùng cổng hiển thị trong terminal.
+- `CHAY-4G.bat` đóng gói ứng dụng cho Android và iOS, kiểm tra hai bản qua Cloudflare Tunnel rồi mở `mobile/.expo/qr-4g.html`. Ai có liên kết đều có thể tải ứng dụng và truy cập các API công khai trong phiên. Chỉ chia sẻ với người thử, dùng dữ liệu mẫu và nhấn **Ctrl+C** khi xong. Mỗi lần đổi mã nguồn, chạy lại và quét mã QR mới.
+- Docker giữ dữ liệu trong các volume `mysql_data`, `community_media` và `mysql_tls`. Giữ nguyên `.env.docker` khi dùng lại volume. Khi sao lưu, giữ cả cơ sở dữ liệu và tệp ảnh, video. Giữ riêng khóa truy cập, tệp `.env` và dữ liệu người dùng.
 
-## Lệnh tùy chọn cho lập trình viên
+## Kiểm thử và trình diễn
 
-| Khi cần | Lệnh |
-|---|---|
-| Chạy MySQL và API trong Docker, sau đó mở Expo trong terminal | `npm.cmd start` |
-| Chỉ mở Expo và trang QR | `npm.cmd run mobile` |
-| Chỉ chạy MySQL và API trong Docker | `npm.cmd run docker:up` |
-| Gỡ container và giữ volume dữ liệu | `npm.cmd run docker:down` |
-| Chạy trực tiếp trên Windows | `CHAY-LOCAL.bat` hoặc `npm.cmd run start:local` |
-| Cài thư viện Backend cho kiểm thử local | `npm.cmd --prefix backend ci` |
-| Kiểm thử và chạy mô phỏng | `npm.cmd test` và `npm.cmd run demo` |
+Nếu chưa chạy `npm.cmd run setup`, cài thư viện kiểm thử một lần bằng `npm.cmd --prefix backend ci`.
 
-## Tìm mã nguồn
+```powershell
+npm.cmd test
+npm.cmd run demo
+```
+
+Bản mô phỏng in lịch 4 buổi, kết quả dời buổi, đổi lịch khi mưa và điều chỉnh mức tạ bằng dữ liệu mẫu. Xem [kịch bản trình diễn và danh sách API](backend/README.md) để thử thêm tin nhắn, thông báo, kiểm duyệt và các tác vụ theo giờ.
+
+## Cấu trúc mã nguồn
 
 | Thư mục | Nội dung |
 |---|---|
-| [backend/server.js](backend/server.js) | Điểm khởi động API |
-| [backend/src](backend/src) | Lịch tập và tác vụ nền trong `fitness/`, bài viết, tin nhắn và thông báo trong `community/`, lưu dữ liệu trong `database/` |
-| [backend/admin](backend/admin) | Giao diện quản trị |
-| [backend/sql](backend/sql) | Bảng dữ liệu, view và truy vấn Workbench |
-| [backend/tests](backend/tests) · [backend/scripts](backend/scripts) | Kiểm thử, mô phỏng và chuyển SQLite sang MySQL |
-| [mobile/src/App.js](mobile/src/App.js) | Đăng nhập, hồ sơ và điều hướng |
-| [mobile/src/screens](mobile/src/screens) | Màn hình tập luyện, tiến độ, cộng đồng và hộp thư |
-| [mobile/src/components](mobile/src/components) | Giao diện dùng chung, đồng hồ và minh họa động tác |
-| [mobile/src/services](mobile/src/services) | Gọi API, WebSocket, tải tệp và nhắc lịch |
-| [mobile/src/data](mobile/src/data) · [mobile/assets](mobile/assets) | Danh sách URL ảnh bài tập và âm thanh |
-| [mobile/start.js](mobile/start.js) | Khởi động Expo và trang QR trên máy tính |
-| [scripts](scripts) | Khởi động Docker, chạy local và nhập dữ liệu cũ |
+| [backend/](backend/) | Máy chủ Express, quản trị, SQL, WebSocket, tác vụ nền và kiểm thử |
+| [mobile/](mobile/) | Ứng dụng React Native, Expo, màn hình, dịch vụ và tài nguyên |
+| [scripts/](scripts/) | Khởi động local, Docker và [chia sẻ qua 4G](scripts/4g/) |
 
-## Tài liệu
+## Xử lý kết nối
 
-- [Docker và MySQL](docs/DOCKER.md)
-- [Chạy local, trình diễn và tra cứu API](docs/LOCAL.md)
-- [Nhập dữ liệu từ phiên bản cũ](docs/BAT-DAU.txt)
-- [Triển khai máy chủ](docs/DEPLOY.md)
-
-Docker dùng `.env.docker` và các volume riêng. Chế độ local dùng `backend/.env`, `backend/.mysql.json` nếu có, hoặc SQLite tại `backend/fitness.db`. Giữ riêng các tệp chứa khóa và sao lưu cơ sở dữ liệu cùng ảnh, video trước khi chuyển máy.
+- Kiểm tra [trạng thái API](http://localhost:3000/health) trên máy tính. Với Docker, xem `npm.cmd run docker:status` và `npm.cmd run docker:logs`. Chạy `npm.cmd run docker:up` sau khi sửa backend. Khi API đã hoạt động, `npm.cmd run mobile` chỉ mở lại Expo và trang QR.
+- Nếu điện thoại không truy cập được qua Wi-Fi, kiểm tra địa chỉ IPv4 của máy tính bằng `ipconfig` và tường lửa mạng riêng. Dùng địa chỉ hiện trong terminal nếu cổng Expo hoặc trang QR đã thay đổi.
+- Nếu iPhone yêu cầu xác minh Expo, chạy `npm.cmd run expo:whoami` sau khi cài thư viện mobile. Dùng `npm.cmd run expo:login` để đăng nhập cùng tài khoản với Expo Go, sau đó khởi động lại Expo.

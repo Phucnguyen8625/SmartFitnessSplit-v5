@@ -101,6 +101,7 @@ async function open() {
     .split(";"))
     if (stmt.trim()) await run(stmt);
   const users = await tables(run).read();
+  const lifecycle = new AbortController();
   let queue = Promise.resolve();
   function edit(fn) {
     const result = queue.then(fn);
@@ -115,7 +116,11 @@ async function open() {
     communityWrite(fn) {
       return edit(() => tx(fn));
     },
-    close: () => (options ? db.end() : db.close()),
+    signal: lifecycle.signal,
+    close() {
+      lifecycle.abort();
+      return options ? db.end() : db.close();
+    },
     driver: options ? "MySQL" : "SQLite",
     get config() {
       return config;
@@ -129,6 +134,9 @@ async function open() {
         if (data !== JSON.stringify(old)) {
           await tx(async (exec, t) => {
             await t.member(u, old);
+            if (u.blocked && !old?.blocked)
+              await exec("UPDATE community_member_reports SET reviewed_at=? WHERE target_id=? AND reviewed_at IS NULL",
+                [new Date().toISOString(), id]);
             // Atomic compatibility copy for existing v_* views and SQLite → MySQL export.
             await exec(
               old

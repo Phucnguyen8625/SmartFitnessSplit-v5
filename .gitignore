@@ -1,17 +1,28 @@
 node_modules/
 .env
-.env.local
-.env.docker
+.env.*
+!.env.example
+.mysql.json
+google-services.json
+GoogleService-Info.plist
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+*.key
 .expo/
 dist/
+web-dist/
+coverage/
 *.db*
+*.sqlite*
+*.dump
 *.log
-.mysql.json
 upgrade-*/
 community-media/
 
-# Local device preview QR codes
-/expo-4g.png
-/iphone-preview.png
-/iphone-preview.svg
-/iphone-team-4g.png
+# Generated links from local preview sessions
+/qr-4g.html
+/*-4g*.png
+/iphone-preview.*
